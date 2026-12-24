@@ -2,6 +2,13 @@
 
 Notable project changes are listed from newest to oldest.
 
+## 2026-12-24 - R 2.2.1 and Python 3.2.2
+
+- Fixed the fallback for regressors with few distinct values in `binsreg`, `binsglm`, and `binsqreg` ([#14](https://github.com/nppackages/binsreg/issues/14)). Each observed value gets its own dot, including when there is only one value. Grouped fits in Python now use each group's own outcomes.
+- Corrected unclustered `HC0` standard errors in R by removing an unintended cluster adjustment. Clustered inference is unchanged.
+- In R, `binsqreg` now returns the fitted dots for saturated models in this fallback and warns that requested confidence intervals are unavailable when there are no residual degrees of freedom.
+- Added regression tests for discrete regressors, controls, grouped fits, confidence intervals, and small samples in R and Python.
+
 ## 2026-08-21 - Python 3.2.1 Evaluation and Prediction Corrections
 
 - Fixed Python numeric `at` evaluation with multiple controls in `binsglm`, `binsqreg`, `binstest`, and `binspwc` by treating the supplied values as a vector and computing the intended control contribution as a dot product. Added defensive dimension checking in the shared prediction helper.

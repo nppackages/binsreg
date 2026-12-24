@@ -1162,32 +1162,21 @@ binsqreg <- function(y, x, w=NULL, data=NULL, at=NULL, quantile=0.5, deriv=0,
     if (dotsmean+dotsgrid!=0 & fewobs) {
       warning("dots=c(0,0) used.")
       k <- nbins
-      if (!is.na(Ndist)) {
-        if (eN == Ndist) {
-          dots.x <- knot
-          # RENEW knot, each value forms a category
-          xcat.few  <- findInterval(x.sub, knot)
-        } else {
-          dots.x <- (knot[-1]+knot[-length(knot)])/2
-          xcat.few <- findInterval(x.sub, knot, rightmost.closed = T, left.open = T)
-        }
-      } else {
-        dots.x <- (knot[-1]+knot[-length(knot)])/2
-        xcat.few  <- findInterval(x.sub, knot, rightmost.closed = T, left.open = T)
-      }
+      few <- binsreg.few.bins(x.sub, knot, nbins)
+      dots.x <- few$dots
+      xcat.few <- few$category
 
       if (is.null(w.sub)) {
-        model <- do.call(rq, c(list(formula=y.sub~-1+factor(xcat.few), tau=quantile, weights=weights.sub), qregopt))
+        model <- do.call(rq, c(list(formula=y.sub~-1+xcat.few, tau=quantile, weights=weights.sub), qregopt))
       } else {
-        model <- do.call(rq, c(list(formula=y.sub~-1+factor(xcat.few)+w.sub, tau=quantile, weights=weights.sub), qregopt))
+        model <- do.call(rq, c(list(formula=y.sub~-1+xcat.few+w.sub, tau=quantile, weights=weights.sub), qregopt))
       }
-      beta  <- model$coeff[1:k]
+      beta  <- model$coefficients[1:k]
       beta[is.na(beta)] <- 0
-      vcv   <- binsreg.vcov(model, type=vce, cluster=cluster.sub, is.qreg=TRUE, ...)
 
       dots.fit <- beta
       if (!is.null(eval.w)) {
-        coeff.w <- model$coeff[-(1:k)]
+        coeff.w <- model$coefficients[-(1:k)]
         coeff.w[is.na(coeff.w)] <- 0
         dots.fit <- dots.fit + sum(eval.w * coeff.w)
       }
@@ -1197,9 +1186,15 @@ binsqreg <- function(y, x, w=NULL, data=NULL, at=NULL, quantile=0.5, deriv=0,
 
       if (cigrid+cimean!=0) {
         warning("ci=c(0,0) used.")
-        basis.all <- diag(length(dots.x))
-        if (!is.null(eval.w)) basis.all <- cbind(basis.all, outer(rep(1, length(dots.x)), eval.w))
-        dots.se  <- sqrt(rowSums((basis.all %*% vcv) * basis.all))
+        if (length(y.sub) <= length(model$coefficients)) {
+          warning("No residual degrees of freedom for quantile confidence intervals.")
+          dots.se <- rep.int(NA_real_, k)
+        } else {
+          vcv <- binsreg.vcov(model, type=vce, cluster=cluster.sub, is.qreg=TRUE, ...)
+          basis.all <- diag(length(dots.x))
+          if (!is.null(eval.w)) basis.all <- cbind(basis.all, outer(rep(1, length(dots.x)), eval.w))
+          dots.se  <- sqrt(rowSums((basis.all %*% vcv) * basis.all))
+        }
         ci.l <- dots.fit - dots.se * qnorm(alpha)
         ci.r <- dots.fit + dots.se * qnorm(alpha)
         data.ci <- data.frame(group=byvals[i], x=dots.x, bin=1:nbins,

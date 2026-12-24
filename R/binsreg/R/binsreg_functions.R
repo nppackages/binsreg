@@ -16,13 +16,21 @@ genKnot.qs <- function(x, J) {
   return(knot)
 }
 
+binsreg.bin.index <- function(x, knot, nbins) {
+  if (nbins == length(knot)) return(match(x, knot))
+  findInterval(x, knot, rightmost.closed=TRUE, left.open=TRUE)
+}
+
 binsreg.bin.counts <- function(x, knot, nbins) {
-  if (nbins == length(knot)) {
-    bin <- match(x, knot)
-  } else {
-    bin <- findInterval(x, knot, rightmost.closed = T, left.open = T)
-  }
-  return(tabulate(bin, nbins=nbins))
+  tabulate(binsreg.bin.index(x, knot, nbins), nbins=nbins)
+}
+
+binsreg.few.bins <- function(x, knot, nbins) {
+  dots <- if (nbins == length(knot)) knot else (knot[-1L] + knot[-length(knot)]) / 2
+  bin <- binsreg.bin.index(x, knot, nbins)
+  # A single bin needs only a column of ones. A one-level factor has no contrasts.
+  category <- if (nbins == 1L) rep.int(1, length(x)) else factor(bin)
+  list(dots=dots, category=category)
 }
 
 binsreg.stata.irecode <- function(x, knot) {
@@ -368,11 +376,12 @@ binsreg.vcov.fast.lm.supports <- function(type, cluster) {
 
 binsreg.vcov.fast.lm <- function(model, type, cluster) {
   if (inherits(model, "glm")) return(NULL)
-  if (is.null(model$x)) return(NULL)
+  # Formula fits may have xlevels but no stored design. Avoid partial matching.
+  X <- model[["x"]]
+  if (is.null(X)) return(NULL)
   if (!(type %in% c("const", "HC1", "HC2", "HC3"))) return(NULL)
   if (!is.null(cluster) && type != "HC1") return(NULL)
 
-  X <- model$x
   rank <- model$rank
   coefficients <- model$coefficients
   nonalias <- !is.na(coefficients)
@@ -439,13 +448,13 @@ binsreg.vcov.fast.lm <- function(model, type, cluster) {
 
 binsreg.vcov.fast.glm <- function(model, type, cluster) {
   if (!inherits(model, "glm")) return(NULL)
-  if (is.null(model$x) || is.null(model$qr)) return(NULL)
+  X <- model[["x"]]
+  if (is.null(X) || is.null(model$qr)) return(NULL)
   if (is.null(type) || type != "HC1") return(NULL)
   if (!(substr(model$family$family, 1L, 17L) %in% c("poisson", "binomial", "Negative Binomial"))) {
     return(NULL)
   }
 
-  X <- model$x
   rank <- model$rank
   coefficients <- model$coefficients
   nonalias <- !is.na(coefficients)
@@ -498,6 +507,9 @@ binsreg.vcov <- function(model, type, cluster, is.qreg=FALSE, ...) {
     if (is.null(V)) {
       if (type=="const") {
         V <- vcov(model)
+      } else if (is.null(cluster) && type == "HC0") {
+        # vcovCL otherwise treats each observation as a cluster and adds n/(n-1).
+        V <- vcovCL(model, type=type, cluster=NULL, cadjust=FALSE)
       } else {
         V <- vcovCL(model, type=type, cluster=cluster)
       }

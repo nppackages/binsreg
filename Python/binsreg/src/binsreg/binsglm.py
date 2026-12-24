@@ -1159,23 +1159,9 @@ def binsglm(y, x, w=None, data=None, at=None, dist = 'Gaussian', link = None, de
         if dotsmean+dotsgrid != 0 and fewobs:
             warnings.warn("dots=c(0,0) used.")
             k = nbins
-            if not np.isnan(Ndist):
-                if eN == Ndist:
-                    dots_x = knot
-                    # RENEW knot, each value forms a category
-                    xcat_few  = FindInterval(x_sub,knot)
-                else:
-                    dots_x = (knot[1:]+knot[:-1])/2
-                    xcat_few = FindInterval(x_sub,knot)
-            else:
-                dots_x = (knot[1:]+knot[:-1])/2
-                xcat_few  = FindInterval(x_sub,knot)
-
-            design = binsreg_spdes(
-                x=x_sub, p=0, s=0, deriv=0, knot=knot, bin_ind=xcat_few
-            )
+            dots_x, design = binsreg_few_design(x_sub, knot, nbins)
             if w_sub is not None: design = np.column_stack((design,w_sub))
-            model = binsreg_fit(y=y, x=design, family=family, weights = weights_sub,
+            model = binsreg_fit(y=y_sub, x=design, family=family, weights = weights_sub,
                                 cov_type = vce, cluster = cluster_sub, **optimize)
             beta = np.asarray(model.params[:k])
             beta[np.isnan(beta)] = 0
