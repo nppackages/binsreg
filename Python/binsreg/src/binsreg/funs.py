@@ -968,6 +968,21 @@ def binsreg_bin_counts(x, knot, nbins):
     valid = (position >= 0) & (position < nbins)
     return np.bincount(position[valid], minlength=nbins).astype(int)
 
+def binsreg_few_design(x, knot, nbins):
+    """Build the constant-per-bin fit for a small effective sample."""
+    x = np.asarray(x).reshape(-1)
+    if nbins == len(knot):
+        # Each knot is a distinct observed value, not an interval boundary.
+        dots_x = knot
+        category = np.searchsorted(knot, x)
+    else:
+        dots_x = (knot[1:] + knot[:-1]) / 2
+        category = FindInterval(x, knot)
+    design = np.zeros((len(x), nbins))
+    design[np.arange(len(x)), category] = 1
+    return dots_x, design
+
+
 # Check local mass points
 def binsreg_checklocalmass(x, J, es, knot = None):
     if knot is None:

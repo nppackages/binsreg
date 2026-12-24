@@ -1164,32 +1164,21 @@ binsreg <- function(y, x, w=NULL, data=NULL, at=NULL, deriv=0,
     if (dotsmean+dotsgrid!=0 & fewobs) {
       warning("dots=c(0,0) used.")
       k <- nbins
-      if (!is.na(Ndist)) {
-        if (eN == Ndist) {
-          dots.x <- knot
-          # RENEW knot, each value forms a category
-          xcat.few  <- findInterval(x.sub, knot)
-        } else {
-          dots.x <- (knot[-1]+knot[-length(knot)])/2
-          xcat.few <- findInterval(x.sub, knot, rightmost.closed = T, left.open = T)
-        }
-      } else {
-        dots.x <- (knot[-1]+knot[-length(knot)])/2
-        xcat.few  <- findInterval(x.sub, knot, rightmost.closed = T, left.open = T)
-      }
+      few <- binsreg.few.bins(x.sub, knot, nbins)
+      dots.x <- few$dots
+      xcat.few <- few$category
 
       if (is.null(w.sub)) {
-        model <- lm(y.sub~-1+factor(xcat.few), weights=weights.sub)
+        model <- lm(y.sub~-1+xcat.few, weights=weights.sub)
       } else {
-        model <- lm(y.sub~-1+factor(xcat.few)+w.sub, weights=weights.sub)
+        model <- lm(y.sub~-1+xcat.few+w.sub, weights=weights.sub)
       }
-      beta  <- model$coeff[1:k]
+      beta  <- model$coefficients[1:k]
       beta[is.na(beta)] <- 0
-      vcv   <- binsreg.vcov(model, type=vce, cluster=cluster.sub)
 
       dots.fit <- beta
       if (!is.null(eval.w)) {
-        coeff.w <- model$coeff[-(1:k)]
+        coeff.w <- model$coefficients[-(1:k)]
         coeff.w[is.na(coeff.w)] <- 0
         dots.fit <- dots.fit + sum(eval.w * coeff.w)
       }
@@ -1198,6 +1187,7 @@ binsreg <- function(y, x, w=NULL, data=NULL, at=NULL, deriv=0,
       data.by$data.dots <- data.dots
       if (cigrid+cimean!=0) {
         warning("ci=c(0,0) used.")
+        vcv <- binsreg.vcov(model, type=vce, cluster=cluster.sub)
         basis.all <- diag(length(dots.x))
         if (!is.null(eval.w)) basis.all <- cbind(basis.all, outer(rep(1, length(dots.x)), eval.w))
         dots.se  <- sqrt(rowSums((basis.all %*% vcv) * basis.all))
