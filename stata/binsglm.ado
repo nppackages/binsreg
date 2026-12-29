@@ -1,4 +1,4 @@
-*! version 2.2 20-AUG-2026
+*! version 2.2.2 29-DEC-2026
 
 capture program drop binsglm
 program define binsglm, eclass
@@ -589,8 +589,8 @@ program define binsglm, eclass
 	 if ("`wtype'"=="f") qui sum `x_var' `wt', meanonly
 	 else 	             qui sum `x_var', meanonly
 
-	 local xmin=r(min)
-	 local xmax=r(max)
+	 local xmin : display %24.17e r(min)
+	 local xmax : display %24.17e r(max)
 	 local Ntotal=r(N)  /* total sample size, with wt */
 	 * define the support of plot
 	 if ("`plotxrange'"!="") {
@@ -843,10 +843,7 @@ program define binsglm, eclass
          local knotlistON "T"
 		 local nbins_full=`nbins'
 		 if ("`binspos'"=="ES") {
-	        local stepsize=(`xmax'-`xmin')/`nbins'
-	        forvalues i=1/`=`nbins'+1' {
-		       mat `fullkmat'=(nullmat(`fullkmat') \ `=`xmin'+`stepsize'*(`i'-1)')
-		    }
+	        mata: st_matrix("`fullkmat'", rangen(`xmin', `xmax', `nbins'+1))
 	     }
 	     else if ("`binspos'"=="QS") {
 			 if (`nbins'==1)  mat `fullkmat'=(`xmin' \ `xmax')
@@ -968,8 +965,8 @@ program define binsglm, eclass
 		if ("`wtype'"=="f") sum `x_var' `conds' `wt', meanonly
 		else                sum `x_var' `conds', meanonly
 
-		local xmin=r(min)
-	    local xmax=r(max)
+		local xmin : display %24.17e r(min)
+	    local xmax : display %24.17e r(max)
 	    local N=r(N)
 		mat `Nlist'=(nullmat(`Nlist') \ `N')
 
@@ -1196,10 +1193,7 @@ program define binsglm, eclass
 		else {
 		   if ("`fewmasspoints'"==""&("`fewobs'"!="T"|"`eN'"!="`Ndist'")) {
              if ("`pos'"=="ES") {
-	            local stepsize=(`xmax'-`xmin')/`nbins'
-	            forvalues i=1/`=`nbins'+1' {
-		           mat `kmat'=(nullmat(`kmat') \ `=`xmin'+`stepsize'*(`i'-1)')
-		        }
+	            mata: st_matrix("`kmat'", rangen(`xmin', `xmax', `nbins'+1))
 		     }
 	         else {
 		        if (`nbins'==1)  mat `kmat'=(`xmin' \ `xmax')
@@ -1452,7 +1446,7 @@ program define binsglm, eclass
 		      mata: `plotmatby'[|1,`ci_start'+1 \ `nbins',`ci_start'+2|]=`plotmatby'[|1,`dots_start'+1 \ `nbins',`dots_start'+2|]; ///
 			        `mata_se'=sqrt(rowsum((`mata_se'*st_matrix("`fewobs_V'")):*`mata_se'))
 			  if ("`transform'"=="T") {
-			     mata: `mata_se'=`mata_se':*binsreg_linkinv1(st_matrix("`fewobs_b'")', "`glm_link'", `glm_power')
+			     mata: `mata_se'=`mata_se':*abs(binsreg_linkinv1(st_matrix("`fewobs_b'")', "`glm_link'", `glm_power'))
 			  }
 			  mata: `plotmatby'[|1,`ci_start'+3 \ `nbins',`ci_start'+3|]=`plotmatby'[|1,`dots_start'+3 \ `nbins',`dots_start'+3|]-`mata_se'*invnormal(`alpha'); ///
 			        `plotmatby'[|1,`ci_start'+4 \ `nbins',`ci_start'+4|]=`plotmatby'[|1,`dots_start'+3 \ `nbins',`dots_start'+3|]+`mata_se'*invnormal(`alpha')
@@ -1750,7 +1744,7 @@ program define binsglm, eclass
 			  if ("`transform'"=="T") {
 		         if (`deriv'==0) {
 				    mata: `mata_fit'=binsreg_linkinv(`Xm'*st_matrix("`poly_b'")', "`glm_link'", `glm_power')
-					mata: `mata_se'=binsreg_linkinv1(`Xm'*st_matrix("`poly_b'")', "`glm_link'", `glm_power'):* ///
+					mata: `mata_se'=abs(binsreg_linkinv1(`Xm'*st_matrix("`poly_b'")', "`glm_link'", `glm_power')):* ///
 					                sqrt(rowsum((`Xm'*st_matrix("`poly_V'")):*`Xm'))
 				 }
 				 else if (`deriv'==1) {
@@ -2533,8 +2527,8 @@ mata:
 		  else                out=(eval, fit:+wval)
 	   }
 	   else {
-	      if (transform=="T") out=(eval, binsreg_linkinv(fit:+wval, link, power)-(binsreg_linkinv1(fit:+wval, link, power):*se)*cval, ///
-		                                 binsreg_linkinv(fit:+wval, link, power)+(binsreg_linkinv1(fit:+wval, link, power):*se)*cval)
+	      if (transform=="T") out=(eval, binsreg_linkinv(fit:+wval, link, power)-(abs(binsreg_linkinv1(fit:+wval, link, power)):*se)*cval, ///
+		                                 binsreg_linkinv(fit:+wval, link, power)+(abs(binsreg_linkinv1(fit:+wval, link, power)):*se)*cval)
 		  else                out=(eval, (fit:+wval)-se*cval, (fit:+wval)+se*cval)
 	   }
 	}
@@ -2565,7 +2559,7 @@ mata:
 	         if (transform=="T") {
 			    Xm0=binsreg_spdes(eval[,1], knotname, eval[,3], p, 0, s)
 			    fit0=binsreg_pred(Xm0, bmat, ., "xb")[,1]
-		        result[,2]=binsreg_linkinv1(fit0:+wval, link, power):*result[,2]
+		        result[,2]=abs(binsreg_linkinv1(fit0:+wval, link, power)):*result[,2]
 
 		        if (deriv==0) {
 			       result[,1]=binsreg_linkinv(result[,1]:+wval, link, power)
@@ -2586,7 +2580,7 @@ mata:
 		     if (transform=="T") {
 				if (deriv==0) {
 				   if (nw>0) Xm=(Xm, J(rows(Xm),1,1)#wvec)
-				   result[,2]=binsreg_linkinv1(result[,1]:+wval, link, power):*sqrt(rowsum((Xm*vfull):*Xm))
+				   result[,2]=abs(binsreg_linkinv1(result[,1]:+wval, link, power)):*sqrt(rowsum((Xm*vfull):*Xm))
 				   result[,1]=binsreg_linkinv(result[,1]:+wval, link, power)
 				}
 				if (deriv==1) {

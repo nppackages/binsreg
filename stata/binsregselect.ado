@@ -1,4 +1,4 @@
-*! version 2.2 20-AUG-2026
+*! version 2.2.2 29-DEC-2026
 
 capture program drop binsregselect
 program define binsregselect, eclass
@@ -293,8 +293,8 @@ program define binsregselect, eclass
 	 else                qui sum `x_var', meanonly
 
 	 local N=r(N)      /* sample size, with wt */
-	 local xmin=r(min)
-	 local xmax=r(max)
+	 local xmin : display %24.17e r(min)
+	 local xmax : display %24.17e r(max)
 
 	 tempname xvec zvec Xm binedges
 
@@ -336,7 +336,14 @@ program define binsregselect, eclass
 
 	 * Take a subsample?
 	 if ("`randcut'"!="") {
-	    mata: `xvec'=st_data(.,"`x_var'")
+	    * Reconstruct final quantiles using the original score-weight pairs.
+	    if ("`binspos'"=="QS" & "`useeffn'"=="") {
+	       if ("`weight'"!="") {
+	          tempvar fullweight
+	          qui gen double `fullweight' `exp'
+	       }
+	       mata: `xvec'=st_data(., tokens("`x_var' `fullweight'"))
+	    }
 		qui keep if runiform()<=`randcut'
 		local eN_sub=_N
 
@@ -372,7 +379,7 @@ program define binsregselect, eclass
 	 }
 
 	 sum `x_var', meanonly
-	 gen `precision_type' `z_var'=(`x_var'-`=r(min)')/(`=r(max)'-`=r(min)')
+	 gen `precision_type' `z_var'=(`x_var'-r(min))/(r(max)-r(min))
 	 mata: `zvec'=st_data(., "`z_var'")   /* normalized x, subsample */
 
 
@@ -558,10 +565,7 @@ program define binsregselect, eclass
 			tempname kmat
 
 			if "`binspos'"=="ES" {
-				local stepsize=1/`J_rot_reg'
-				forvalues i=1/`=`J_rot_reg'+1' {
-					mat `kmat'=(nullmat(`kmat') \ `=0+`stepsize'*(`i'-1)')
-				}
+				mata: st_matrix("`kmat'", rangen(0, 1, `J_rot_reg'+1))
 			}
 			else {
 				if (`J_rot_reg'==1) {
@@ -883,17 +887,14 @@ program define binsregselect, eclass
 
 	 if ("`Jselectfail'"!="T"&"`useeffn'"=="") {
 	    if ("`binspos'"=="ES") {
-	       local stepsize=1/`Jselected'
-	       forvalues i=1/`=`Jselected'+1' {
-		      mat `xkmat'=(nullmat(`xkmat') \ `=`xmin'+`stepsize'*(`i'-1)')
-		   }
+	       mata: st_matrix("`xkmat'", rangen(`xmin', `xmax', `Jselected'+1))
 	    }
 	    else {
 		   if (`Jselected'>1) {
 	          if ("`randcut'"!="") {
 			     qui set obs `samplesize'
-			     mata: st_store(., "`x_var'", `xvec')
-				 mata: mata drop `xvec'
+			     mata: st_store(., tokens("`x_var' `fullweight'"), `xvec')
+			     if ("`weight'"!="") local wt [`weight'=`fullweight']
 			  }
 			  binsreg_pctile `x_var' `wt', nq(`Jselected')
 			  mat `xkmat'=(`xmin'\ r(Q) \ `xmax')
@@ -911,6 +912,7 @@ program define binsregselect, eclass
 		}
 	 }
 	 else mat `xkmat'=.
+	 if ("`randcut'"!="" & "`binspos'"=="QS" & "`useeffn'"=="") mata: mata drop `xvec'
 
 
 	 if ("`binsmethod'"=="DPI") local method "IMSE-optimal plug-in choice"
@@ -1140,10 +1142,7 @@ program define bins_imse, eclass
    tempname kmat
 
    if "`binspos'"=="ES" {
-	  local stepsize=1/`nbins'
-	  forvalues i=1/`=`nbins'+1' {
-	 	 mat `kmat'=(nullmat(`kmat') \ `=0+`stepsize'*(`i'-1)')
-	  }
+	  mata: st_matrix("`kmat'", rangen(0, 1, `nbins'+1))
    }
    else {
 	  if (`nbins'==1) {

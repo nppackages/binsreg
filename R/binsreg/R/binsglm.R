@@ -146,8 +146,10 @@
 #'                   \item \code{"veryfew"} forces the function to proceed as if \code{x} has only a few number of mass points (i.e., distinct values).
 #'                                          In other words, forces the function to proceed as if the mass point and degrees of freedom checks were failed.
 #'                   }
-#'@param  weights an optional vector of weights to be used in the fitting process. Should be \code{NULL} or
-#'                a numeric vector. For more details, see \code{\link{lm}}.
+#'@param  weights optional nonnegative relative weights, one per observation.
+#'             Observations with zero or missing weights are excluded before selection and fitting.
+#'             Quantile-spaced bins and sample means and medians use these weights.
+#'             Sample counts refer to the retained observations.
 #'@param  subset  optional rule specifying a subset of observations to be used.
 #'@param  plotxrange a vector. \code{plotxrange=c(min, max)} specifies a range of the x-axis for binscatter plot. Observations outside the range are dropped in the plot.
 #'@param  plotyrange a vector. \code{plotyrange=c(min, max)} specifies a range of the y-axis for binscatter plot. Observations outside the range are dropped in the plot.
@@ -239,12 +241,12 @@ binsglm  <- function(y, x, w=NULL, data=NULL, at=NULL, family=gaussian(), deriv=
   ####################
 
   # variable name
-  xname <- deparse(substitute(x), width.cutoff = 500L)
-  yname <- deparse(substitute(y), width.cutoff = 500L)
-  byname <- deparse(substitute(by), width.cutoff = 500L)
-  weightsname <- deparse(substitute(weights), width.cutoff = 500L)
-  subsetname  <- deparse(substitute(subset), width.cutoff = 500L)
-  clustername <- deparse(substitute(cluster), width.cutoff = 500L)
+  xname <- binsreg.arg.name(substitute(x))
+  yname <- binsreg.arg.name(substitute(y))
+  byname <- binsreg.arg.name(substitute(by))
+  weightsname <- binsreg.arg.name(substitute(weights))
+  subsetname  <- binsreg.arg.name(substitute(subset))
+  clustername <- binsreg.arg.name(substitute(cluster))
 
   # extract y, x, w, weights, subset, if needed (w as a matrix, others as vectors)
   # generate design matrix for covariates W
@@ -253,7 +255,7 @@ binsglm  <- function(y, x, w=NULL, data=NULL, at=NULL, family=gaussian(), deriv=
     if (is.data.frame(y)) y <- y[,1]
     if (is.data.frame(x)) x <- x[,1]
     if (!is.null(w)) {
-      if (is.vector(w)) {
+      if (is.atomic(w) && is.null(dim(w))) {
         w <- as.matrix(w)
         if (is.character(w)) {
           w <- model.matrix(~w)[,-1,drop=F]
@@ -268,21 +270,21 @@ binsglm  <- function(y, x, w=NULL, data=NULL, at=NULL, family=gaussian(), deriv=
       }
     }
   } else {
-    if (xname %in% names(data)) x <- data[,xname]
-    if (yname %in% names(data)) y <- data[,yname]
+    if (xname %in% names(data)) x <- data[[xname]]
+    if (yname %in% names(data)) y <- data[[yname]]
     if (byname != "NULL") if (byname %in% names(data)) {
-      by <- data[,byname]
+      by <- data[[byname]]
     }
     if (weightsname != "NULL") if (weightsname %in% names(data)) {
-      weights <- data[,weightsname]
+      weights <- data[[weightsname]]
     }
     if (subsetname != "NULL") if (subsetname %in% names(data))  {
-      subset  <- data[,subsetname]
+      subset  <- data[[subsetname]]
     }
     if (clustername != "NULL") if (clustername %in% names(data)) {
-      cluster <- data[,clustername]
+      cluster <- data[[clustername]]
     }
-    if (deparse(substitute(w), width.cutoff = 500L)[1]!="NULL") {
+    if (!is.null(substitute(w))) {
       if (is.formula(w)) {
         if (is.data.frame(at)) {
           if (ncol(data)!=ncol(at)) {
@@ -299,7 +301,8 @@ binsglm  <- function(y, x, w=NULL, data=NULL, at=NULL, family=gaussian(), deriv=
           w <- w[-nrow(w),, drop=F]
         }
       } else {
-        if (deparse(substitute(w), width.cutoff = 500L) %in% names(data)) w <- data[,deparse(substitute(w), width.cutoff = 500L)]
+        wname <- binsreg.arg.name(substitute(w))
+        if (wname %in% names(data)) w <- data[[wname]]
         w <- as.matrix(w)
         if (is.character(w)) {
           w <- model.matrix(~w)[,-1,drop=F]
@@ -313,6 +316,7 @@ binsglm  <- function(y, x, w=NULL, data=NULL, at=NULL, family=gaussian(), deriv=
   else             nwvar <- 0
 
   # extract subset
+  if (!is.null(weights)) weights <- binsreg.weights(weights, length(x))
   if (!is.null(subset)) {
     y <- y[subset]
     x <- x[subset]
@@ -325,8 +329,8 @@ binsglm  <- function(y, x, w=NULL, data=NULL, at=NULL, family=gaussian(), deriv=
   na.ok <- complete.cases(x) & complete.cases(y)
   if (!is.null(w))  na.ok <- na.ok & complete.cases(w)
   if (!is.null(by)) na.ok <- na.ok & complete.cases(by)
-  if (!is.null(weights)) na.ok <- na.ok & complete.cases(weights)
   if (!is.null(cluster)) na.ok <- na.ok & complete.cases(cluster)
+  if (!is.null(weights)) na.ok <- binsreg.weight.mask(weights, na.ok)
 
   y  <- y[na.ok]
   x  <- x[na.ok]
@@ -887,7 +891,7 @@ binsglm  <- function(y, x, w=NULL, data=NULL, at=NULL, family=gaussian(), deriv=
     if (es) {
       knot <- genKnot.es(xmin, xmax, nbins)
     } else {
-      knot <- genKnot.qs(x, nbins)
+      knot <- genKnot.qs(x, nbins, weights)
     }
   }
 
@@ -1110,11 +1114,11 @@ binsglm  <- function(y, x, w=NULL, data=NULL, at=NULL, family=gaussian(), deriv=
     if (is.null(knot)) {
       if (!fewmass) {
           if (es) knot <- genKnot.es(xmin, xmax, nbins)
-          else    knot <- genKnot.qs(x.sub, nbins)
+          else    knot <- genKnot.qs(x.sub, nbins, weights.sub)
       }
     } else {
       if (fewobs) if (!is.na(Ndist)) if (eN!=Ndist) {
-         knot <- genKnot.qs(x.sub, nbins)
+         knot <- genKnot.qs(x.sub, nbins, weights.sub)
       }
     }
 
@@ -1178,7 +1182,7 @@ binsglm  <- function(y, x, w=NULL, data=NULL, at=NULL, family=gaussian(), deriv=
           eval.w <- colWeightedMeans(x=w.sub, w=weights.sub)
           if (!is.null(w.factor)) eval.w[w.factor] <- 0
         } else if (at=="median") {
-          eval.w <- colWeightedMedians(x=w.sub, w=weights.sub)
+          eval.w <- binsreg.medians(x=w.sub, w=weights.sub)
           if (!is.null(w.factor)) eval.w[w.factor] <- 0
         } else if  (at=="zero") {
           eval.w <- rep(0, nwvar)
@@ -1228,7 +1232,7 @@ binsglm  <- function(y, x, w=NULL, data=NULL, at=NULL, family=gaussian(), deriv=
         basis.all <- diag(length(dots.x))
         if (!is.null(eval.w)) basis.all <- cbind(basis.all, outer(rep(1, length(dots.x)), eval.w))
         dots.se  <- sqrt(rowSums((basis.all %*% vcv) * basis.all))
-        if (!nolink) dots.se <- linkinv.1(dots.fit.0) * dots.se
+        if (!nolink) dots.se <- abs(linkinv.1(dots.fit.0)) * dots.se
         ci.l <- dots.fit - dots.se * qnorm(alpha)
         ci.r <- dots.fit + dots.se * qnorm(alpha)
         data.ci <- data.frame(group=byvals[i], x=dots.x, bin=1:nbins,
@@ -1254,7 +1258,7 @@ binsglm  <- function(y, x, w=NULL, data=NULL, at=NULL, family=gaussian(), deriv=
       dots.x <- dots.bin <- dots.isknot <- dots.mid <- c()
       if (dotsmean!=0) {
         xcat   <- findInterval(x.sub, knot, rightmost.closed = T, left.open = T)
-        xmean  <- as.vector(tapply(x.sub, xcat, FUN=mean))
+        xmean  <- binsreg.bin.means(x.sub, xcat, weights.sub)
         dots.x <- c(dots.x, xmean)
         dots.bin <- c(dots.bin, 1:nbins)
         dots.isknot <- c(dots.isknot, rep(0, nbins))
@@ -1408,7 +1412,7 @@ binsglm  <- function(y, x, w=NULL, data=NULL, at=NULL, family=gaussian(), deriv=
 
           if (deriv == 0) {
             polyci.pred$fit <- linkinv(polyci.pred$fit)
-            polyci.pred$se  <- polyci.fit.0 * polyci.pred$se
+            polyci.pred$se  <- abs(polyci.fit.0) * polyci.pred$se
           }
           if (deriv == 1) {
             basis.all <- linkinv.2(as.vector(basis.polyci.0 %*% beta.poly))*polyci.pred$fit*basis.polyci.0 + polyci.fit.0*basis.polyci
@@ -1439,7 +1443,7 @@ binsglm  <- function(y, x, w=NULL, data=NULL, at=NULL, family=gaussian(), deriv=
           ci.x <- c(ci.x, xmean)
         } else {
           xcat <- findInterval(x.sub, knot, rightmost.closed = T, left.open = T)
-          ci.x <- c(ci.x, as.vector(tapply(x.sub, xcat, FUN=mean)))
+          ci.x <- c(ci.x, binsreg.bin.means(x.sub, xcat, weights.sub))
         }
         ci.bin <- c(ci.bin, 1:nbins)
         ci.isknot <- c(ci.isknot, rep(0, nbins))
@@ -1476,7 +1480,7 @@ binsglm  <- function(y, x, w=NULL, data=NULL, at=NULL, family=gaussian(), deriv=
         pred.ci.0   <- linkinv.1(fit.0)
 
         if (asyvar | deriv==0) {
-          ci.pred$se  <- pred.ci.0 * ci.pred$se
+          ci.pred$se  <- abs(pred.ci.0) * ci.pred$se
           if (deriv == 0) ci.pred$fit <- linkinv(ci.pred$fit)
           if (deriv == 1) ci.pred$fit <- pred.ci.0 * ci.pred$fit
         } else {
@@ -1549,7 +1553,7 @@ binsglm  <- function(y, x, w=NULL, data=NULL, at=NULL, family=gaussian(), deriv=
         pred.cb.0   <- linkinv.1(fit.0)
 
         if (asyvar | deriv==0) {
-          cb.pred$se  <- pred.cb.0 * cb.pred$se
+          cb.pred$se  <- abs(pred.cb.0) * cb.pred$se
           if (deriv == 0) cb.pred$fit <- linkinv(cb.pred$fit)
           if (deriv == 1) cb.pred$fit <- pred.cb.0 * cb.pred$fit
         } else {

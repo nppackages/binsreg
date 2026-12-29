@@ -193,7 +193,8 @@ def binstest(y, x, w=None, data=None, estmethod="reg", dist= None, link=None,
                         with hc3 weights.
     
     cluster: array 
-        Cluster ID. Used for compute cluster-robust standard errors.
+        Cluster ID for cluster-robust inference. In quantile regression,
+        clusters affect selection only and a warning is issued.
     
     asyvar : bool
         If true, the standard error of the nonparametric component is computed and the uncertainty related to control
@@ -215,8 +216,10 @@ def binstest(y, x, w=None, data=None, estmethod="reg", dist= None, link=None,
                                In other words, forces the function to proceed as if the mass point and degrees of freedom checks were failed.
     
     weights : array
-        An optional vector of weights to be used in the fitting process. Should be None or
-        a numeric vector.
+        Optional nonnegative relative weights, one per observation. Rows with
+        missing or zero weights are omitted before selection and fitting.
+        Quantile-spaced bins and sample means and medians use the weights.
+        Sample counts refer to retained rows.
     
     subset : array
         Optional rule specifying a subset of observations to be used.
@@ -296,7 +299,7 @@ def binstest(y, x, w=None, data=None, estmethod="reg", dist= None, link=None,
             else:
                 raise Exception("y column not found in data.")
         if w is not None:
-            w = list(w)
+            w = [w] if isinstance(w, str) else list(w)
             if all(isinstance(i, str) for i in w):
                 if set(w).issubset(data.columns): w = data[w]
                 else: raise Exception("w columns not found in data.")
@@ -323,7 +326,7 @@ def binstest(y, x, w=None, data=None, estmethod="reg", dist= None, link=None,
     if cluster is not None:
         cluster = np.array(cluster).reshape(len(cluster),-1)
     if weights is not None:
-        weights = np.array(weights).reshape(len(weights),-1)
+        weights = binsreg_weights(weights, len(x))
 
     # extract subset
     if subset is not None:
@@ -337,8 +340,8 @@ def binstest(y, x, w=None, data=None, estmethod="reg", dist= None, link=None,
     # remove missing values
     na_ok = complete_cases(x) & complete_cases(y)
     if w is not None:  na_ok = na_ok & complete_cases(w)
-    if weights is not None: na_ok = na_ok & complete_cases(weights)
     if cluster is not None: na_ok = na_ok & complete_cases(cluster)
+    if weights is not None: na_ok = binsreg_weight_mask(weights, na_ok)
 
     y  = y[na_ok]
     x  = x[na_ok]
@@ -359,33 +362,31 @@ def binstest(y, x, w=None, data=None, estmethod="reg", dist= None, link=None,
 
     ### extract family obj using dist and link
     family = None
-    family_str = None
     if estmethod == "glm":
-        if link is None: 
-            family_str = f'sm.families.{dist}()'
-        else: 
-            family_str = f'sm.families.{dist}(sm.families.links.{link}())'
-        
-        family = eval(family_str)
+        family = binsreg_family(dist, link)
         linkinv = family.link.inverse
         linkinv_1 = family.link.inverse_deriv
         linkinv_2 = family.link.inverse_deriv2
 
     
+    if estmethodopt is not None:
+        optmize = {**estmethodopt, **optmize}
+
     # define the estimation method
     is_qreg = False
     if estmethod=="reg":
         estmethod_name = "least squares regression"
     elif estmethod=="qreg":
         is_qreg = True
+        binsreg_qreg_options(vce, cluster, optmize)
         estmethod_name = "quantile regression"
         if quantile is None: quantile = 0.5
     elif estmethod=="glm":
         estmethod_name = "generalized linear model"
     else:
         raise Exception("estmethod incorrectly specified.")
-    if vce is None: vce = "HC1"
-    vce_select = vce
+    if vce is None: vce = "nid" if is_qreg else "HC1"
+    vce_select = ("const" if vce == "iid" else "HC1") if is_qreg else vce
 
     # analyze bins- and degree-related options
     tshaON = tmodON = False
@@ -738,7 +739,7 @@ def binstest(y, x, w=None, data=None, estmethod="reg", dist= None, link=None,
     # Generate knot
     if knot is None:
         if es: knot = genKnot_es(xmin, xmax, nbins)
-        else: knot = genKnot_qs(x, nbins)
+        else: knot = genKnot_qs(x, nbins, weights)
 
     # check local mass points
     knot = np.append(knot[0],np.unique(knot[1:]))
@@ -808,7 +809,7 @@ def binstest(y, x, w=None, data=None, estmethod="reg", dist= None, link=None,
             pred_sha_0  = linkinv_1(fit_0)
 
             if asyvar or deriv==0:
-                se_sha  = pred_sha_0 * se_sha
+                se_sha  = np.abs(pred_sha_0) * se_sha
                 if deriv == 0: fit_sha = linkinv(fit_sha)
                 if deriv == 1: fit_sha = pred_sha_0 * fit_sha
             else:
@@ -922,7 +923,7 @@ def binstest(y, x, w=None, data=None, estmethod="reg", dist= None, link=None,
                     pred_mod_0  = linkinv_1(fit_0)
 
                     if asyvar or deriv==0:
-                        se_mod  = pred_mod_0 * se_mod
+                        se_mod  = np.abs(pred_mod_0) * se_mod
                         if deriv == 0: fit_mod = linkinv(fit_mod)
                         if deriv == 1: fit_mod = pred_mod_0 * fit_mod
                     else:
@@ -992,7 +993,7 @@ def binstest(y, x, w=None, data=None, estmethod="reg", dist= None, link=None,
                 pred_mod_0 = linkinv_1(fit_0)
 
                 if asyvar or deriv==0:
-                    se_mod  = pred_mod_0 * se_mod
+                    se_mod  = np.abs(pred_mod_0) * se_mod
                     if deriv == 0: fit_mod = linkinv(fit_mod)
                     if deriv == 1: fit_mod = pred_mod_0 * fit_mod
                 else:

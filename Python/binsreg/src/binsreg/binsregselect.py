@@ -131,8 +131,10 @@ def binsregselect(y, x, w=None, data=None, deriv=0, bins=None, pselect=None, sse
         Number of clusters for selection. Used to speed up computation.
     
     weights : array
-        An optional vector of weights to be used in the fitting process. Should be None or
-        a numeric vector.
+        Optional nonnegative relative weights, one per observation. Rows with
+        missing or zero weights are omitted before selection and fitting.
+        Quantile-spaced bins and sample means and medians use the weights.
+        Sample counts refer to retained rows.
     
     subset : array
         Optional rule specifying a subset of observations to be used.
@@ -226,7 +228,7 @@ def binsregselect(y, x, w=None, data=None, deriv=0, bins=None, pselect=None, sse
             else:
                 raise Exception("y column not found in data.")
         if w is not None:
-            w = list(w)
+            w = [w] if isinstance(w, str) else list(w)
             if all(isinstance(i, str) for i in w):
                 if set(w).issubset(data.columns): w = data[w]
                 else: raise Exception("w columns not found in data.")
@@ -253,7 +255,7 @@ def binsregselect(y, x, w=None, data=None, deriv=0, bins=None, pselect=None, sse
     if cluster is not None:
         cluster = np.array(cluster).reshape(len(cluster),-1)
     if weights is not None:
-        weights = np.array(weights).reshape(len(weights),-1)
+        weights = binsreg_weights(weights, len(x))
 
     # extract subset
     if subset is not None:
@@ -267,8 +269,8 @@ def binsregselect(y, x, w=None, data=None, deriv=0, bins=None, pselect=None, sse
     # remove missing values
     na_ok = complete_cases(x) & complete_cases(y)
     if w is not None:  na_ok = na_ok & complete_cases(w)
-    if weights is not None: na_ok = na_ok & complete_cases(weights)
     if cluster is not None: na_ok = na_ok & complete_cases(cluster)
+    if weights is not None: na_ok = binsreg_weight_mask(weights, na_ok)
 
     y  = y[na_ok]
     x  = x[na_ok]
@@ -381,6 +383,7 @@ def binsregselect(y, x, w=None, data=None, deriv=0, bins=None, pselect=None, sse
     
     # take a subsample?
     x_full = x.copy()
+    weights_full = weights
     eN_sub = eN
     Ndist_sub = Ndist
     Nclust_sub = Nclust
@@ -458,7 +461,7 @@ def binsregselect(y, x, w=None, data=None, deriv=0, bins=None, pselect=None, sse
         J_rot_uniq = J_rot_regul
         knot_rot_regul = None
         if not es and not np.isnan(J_rot_regul):
-            knot_rot_regul = genKnot_qs(x, J_rot_regul)
+            knot_rot_regul = genKnot_qs(x, J_rot_regul, weights)
             J_rot_uniq = len(np.unique(knot_rot_regul[1:]))
 
         # Run dpi selection
@@ -474,7 +477,7 @@ def binsregselect(y, x, w=None, data=None, deriv=0, bins=None, pselect=None, sse
                 if localcheck:
                     if knot_rot_regul is None and not np.isnan(J_rot_regul):
                         if es: knot_rot_regul = genKnot_es(np.min(x), np.max(x), J_rot_regul)
-                        else: knot_rot_regul = genKnot_qs(x, J_rot_regul)
+                        else: knot_rot_regul = genKnot_qs(x, J_rot_regul, weights)
                     uniqmin = binsreg_checklocalmass(x, J_rot_regul, es, knot = knot_rot_regul) # mimic STATA
                     if uniqmin < p+2:
                         dpi_fewobs = True
@@ -558,7 +561,7 @@ def binsregselect(y, x, w=None, data=None, deriv=0, bins=None, pselect=None, sse
     knot = data_grid = np.nan
     if not np.isnan(Jselect) and useeffn is None:
         if es: knot = genKnot_es(np.min(x_full), np.max(x_full), Jselect)
-        else: knot = genKnot_qs(x_full, Jselect)
+        else: knot = genKnot_qs(x_full, Jselect, weights_full)
         knot = np.append(knot[0],np.unique(knot[1:]))
         Jselect = len(knot)-1
         if binsmethod=="dpi": J_dpi_uniq =Jselect

@@ -1,4 +1,4 @@
-*! version 2.2 20-AUG-2026
+*! version 2.2.2 29-DEC-2026
 
 * Generalized irecode function
 
@@ -13,58 +13,22 @@ program define binsreg_irecode
 
    marksample touse
 
-   if ("`usegtools'"==""|"`pos'"!="QS") {
-      confirm variable `binid'
-	  confirm matrix `knotmat'
-
-      local n=rowsof(`knotmat')
-      if (`n'==2) qui replace `binid'=1 if `touse'
-      else if (`n'==3) qui replace `binid'=1+irecode(`varlist', `knotmat'[2,1]) if `touse'
-      else {
-         local J = `n' - 2
-         local knots = `knotmat'[2,1]
-         local assignedbins = 1
-	     local knotstsize : strlen local knots
-	     local knotsnextsize = 0
-
-         forvalues j = 2/`J' {
-	        local knotsnext = `knotmat'[`j'+1,1]
-	        local knotstsize = `knotstsize' + `knotsnextsize'
-	        local knotsnextsize : strlen local knotsnext
-
-	        if (`knotstsize' + `knotsnextsize' < `c(macrolen)') & (`j' - `assignedbins' < 248){
-		       local knots "`knots',`knotsnext'"
-		       if `j' == `J' {
-			      qui replace `binid' = `assignedbins' + irecode(`varlist',`knots') if `touse' & `binid'==.
-		       }
-	        }
-	        else {
-		       qui replace `binid' = `assignedbins' + irecode(`varlist',`knots') if `binid'==. & `touse'
-		       if `j'<`J' {
-			     qui replace `binid' = . if `varlist' > `knotmat'[`j'+1,1] & `touse'
-			     local knots = `knotmat'[`j'+1,1]
-			     local assignedbins  = `j'
-			     local knotstsize = 0
-		       }
-			   else {
-			     qui replace `binid' = `n'-1 if `varlist' > `knotmat'[`j'+1,1] & `touse'
-			   }
-	        }
+   * Use the supplied partition even when gtools calculated its quantiles.
+   * Text expansion of numeric values can move observations across a cut.
+   confirm variable `binid'
+   confirm matrix `knotmat'
+   local n=rowsof(`knotmat')
+   if (`n'==2) quietly replace `binid'=1 if `touse'
+   else {
+      * irecode accepts at most 248 cutpoints per call.
+      forvalues first = 2(248)`=`n'-1' {
+         local last = min(`n'-1, `first'+247)
+         local cuts "`knotmat'[`first',1]"
+         forvalues j = `=`first'+1'/`last' {
+            local cuts "`cuts',`knotmat'[`j',1]"
          }
+         quietly replace `binid' = `first'-1 + irecode(`varlist',`cuts') ///
+             if `touse' & (`first'==2 | `varlist'>`knotmat'[`first'-1,1])
       }
    }
-   else {
-      capture confirm variable `binid'
-	  if (!_rc) drop `binid'
-
-      if (`nbins'==1) qui replace `binid'=1 if `touse'
-      else {
-	     tempvar cat
-         if ("`knotliston'"=="T") fasterxtile `binid'=`varlist', nq(`nbins')
-		 else                     fasterxtile `binid'=`varlist'  if `touse', nq(`nbins')
-		 *qui replace `binid'=`cat' if `touse'
-	  }
-   }
-
-
 end

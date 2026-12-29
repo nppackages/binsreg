@@ -221,20 +221,16 @@ def binsqreg(y, x, w=None, data=None, at=None, quantile=0.5, deriv=0,
         Simulation seed.
     
     vce : str
-        Procedure to compute the variance-covariance matrix estimator. Options are
-            * "const" : homoskedastic variance estimator.
-            * "HC0"   : heteroskedasticity-robust plug-in residuals variance estimator
-                        without weights.
-            * "HC1"   : heteroskedasticity-robust plug-in residuals variance estimator
-                        with hc1 weights. Default.
-            * "HC2"   : heteroskedasticity-robust plug-in residuals variance estimator
-                        with hc2 weights.
-            * "HC3"   : heteroskedasticity-robust plug-in residuals variance estimator
-                        with hc3 weights.
-    
-    cluster: array 
-        Cluster ID. Used for compute cluster-robust standard errors.
-    
+        "nid" (default) uses the robust kernel covariance in Python. "iid"
+        uses the homoskedastic covariance. The vcov keyword takes precedence.
+        Fits that reach the iteration limit without converging or cycle are
+        retried using SciPy HiGHS with a warning. Out-of-range probability
+        bandwidths are halved until both endpoints are inside (0, 1).
+
+    cluster : array
+        Cluster IDs affect selection. Python quantile inference is not
+        cluster-robust and issues a warning if cluster IDs are supplied.
+
     asyvar : bool
         If true, the standard error of the nonparametric component is computed and the uncertainty related to control
         variables is omitted. Default is asyvar=FALSE, that is, the uncertainty related to control variables is taken into account.
@@ -261,8 +257,10 @@ def binsqreg(y, x, w=None, data=None, at=None, quantile=0.5, deriv=0,
                                In other words, forces the function to proceed as if the mass point and degrees of freedom checks were failed.
     
     weights : array
-        An optional vector of weights to be used in the fitting process. Should be None or
-        a numeric vector.
+        Optional nonnegative relative weights, one per observation. Rows with
+        missing or zero weights are omitted before selection and fitting.
+        Quantile-spaced bins and sample means and medians use the weights.
+        Sample counts refer to retained rows.
     
     subset : array
         Optional rule specifying a subset of observations to be used.
@@ -277,6 +275,8 @@ def binsqreg(y, x, w=None, data=None, at=None, quantile=0.5, deriv=0,
         Optional arguments to the QuantReg statsmodels.api optimizer. 
         For futher details, visit https://www.statsmodels.org/dev/generated/statsmodels.regression.quantile_regression.QuantReg.fit.html.
     
+    Saved plot data use one-based bin IDs, matching data_bin.
+
     Returns
     -------
     bins_plot : A ggplot object for binscatter plot.
@@ -351,7 +351,7 @@ def binsqreg(y, x, w=None, data=None, at=None, quantile=0.5, deriv=0,
             else:
                 raise Exception("y column not found in data.")
         if w is not None:
-            w = list(w)
+            w = [w] if isinstance(w, str) else list(w)
             if all(isinstance(i, str) for i in w):
                 if set(w).issubset(data.columns): w = data[w]
                 else: raise Exception("w columns not found in data.")
@@ -387,7 +387,7 @@ def binsqreg(y, x, w=None, data=None, at=None, quantile=0.5, deriv=0,
     if cluster is not None:
         cluster = np.array(cluster).reshape(len(cluster),-1)
     if weights is not None:
-        weights = np.array(weights).reshape(len(weights),-1)
+        weights = binsreg_weights(weights, len(x))
 
     # extract subset
     if subset is not None:
@@ -403,8 +403,8 @@ def binsqreg(y, x, w=None, data=None, at=None, quantile=0.5, deriv=0,
     na_ok = complete_cases(x) & complete_cases(y)
     if w is not None:  na_ok = na_ok & complete_cases(w)
     if by is not None: na_ok = na_ok & complete_cases(by)
-    if weights is not None: na_ok = na_ok & complete_cases(weights)
     if cluster is not None: na_ok = na_ok & complete_cases(cluster)
+    if weights is not None: na_ok = binsreg_weight_mask(weights, na_ok)
 
     y  = y[na_ok]
     x  = x[na_ok]
@@ -425,6 +425,7 @@ def binsqreg(y, x, w=None, data=None, at=None, quantile=0.5, deriv=0,
     # evaluation point of w
     if at is None: at = "mean"
 
+    binsreg_qreg_options(vce, cluster, optimize)
     if (vce=="iid"): vce_select = "const"
     else: vce_select = "HC1"
 
@@ -789,7 +790,7 @@ def binsqreg(y, x, w=None, data=None, at=None, quantile=0.5, deriv=0,
             if eN <= dfcheck[0]+dotspcheck+1+qrot:
                 warnings.warn("Too small effective sample size for bin selection. # of mass of points or clusters used and by option ignored.")
                 fullfewobs = True
-                byvals = "Full Sample"
+                byvals = ["Full Sample"]
                 es = False
                 position = "Quantile-spaced"
         if not fullfewobs:
@@ -878,7 +879,7 @@ def binsqreg(y, x, w=None, data=None, at=None, quantile=0.5, deriv=0,
         knotlistON = True
         nbins_full = nbins
         if es: knot = genKnot_es(xmin, xmax, nbins)
-        else: knot = genKnot_qs(x, nbins)
+        else: knot = genKnot_qs(x, nbins, weights)
 
     knot_all = None
     if knotlistON: knot_all = knot.copy()    # universal knot sequence
@@ -1083,10 +1084,10 @@ def binsqreg(y, x, w=None, data=None, at=None, quantile=0.5, deriv=0,
         if knot is None:
             if not fewmass:
                 if es: knot = genKnot_es(xmin, xmax, nbins)
-                else: knot = genKnot_qs(x_sub, nbins)
+                else: knot = genKnot_qs(x_sub, nbins, weights_sub)
         else:
             if fewobs and (not np.isnan(Ndist)) and (eN!=Ndist):
-                knot = genKnot_qs(x_sub, nbins)
+                knot = genKnot_qs(x_sub, nbins, weights_sub)
 
         # knot for few mass points
         if fewmass:
@@ -1162,7 +1163,7 @@ def binsqreg(y, x, w=None, data=None, at=None, quantile=0.5, deriv=0,
                 coeff_w[np.isnan(coeff_w)] = 0
                 dots_fit = dots_fit + np.dot(eval_w, coeff_w)
             data_dots = binsreg_output_frame(byvals[i], {'x': dots_x,
-                                                         'bin': np.arange(nbins),
+                                                         'bin': np.arange(nbins) + 1,
                                                          'fit': dots_fit,
                                                          'n': bin_counts})
             data_by.dots = data_dots
@@ -1176,7 +1177,7 @@ def binsqreg(y, x, w=None, data=None, at=None, quantile=0.5, deriv=0,
                 ci_l = dots_fit - ci_arm
                 ci_r = dots_fit + ci_arm
                 data_ci = binsreg_output_frame(byvals[i], {'x':dots_x,
-                                                           'bin': np.arange(nbins),
+                                                           'bin': np.arange(nbins) + 1,
                                                            'ci_l':ci_l,
                                                            'ci_r':ci_r,
                                                            'n': bin_counts})
@@ -1200,7 +1201,7 @@ def binsqreg(y, x, w=None, data=None, at=None, quantile=0.5, deriv=0,
             dots_mid = []
             if dotsmean!=0:
                 xcat  = FindInterval(x_sub, knot)
-                xmean = [np.mean(x_sub[xcat==i]) for i in range(len(knot)-1)]
+                xmean = binsreg_bin_means(x_sub, xcat, len(knot)-1, weights_sub)
                 dots_x += xmean
                 dots_bin += list(range(nbins))
                 dots_isknot += [0]*nbins
@@ -1219,7 +1220,7 @@ def binsqreg(y, x, w=None, data=None, at=None, quantile=0.5, deriv=0,
             dots_fit, dots_se  = binsreg_pred(basis, model_dots, type = "xb", deriv=deriv, wvec=eval_w)
             dots_fit[dots_isknot==1] = np.nan
             data_dots = binsreg_output_frame(byvals[i], {'x':dots_x,
-                                                         'bin':dots_bin,
+                                                         'bin':np.asarray(dots_bin) + 1,
                                                          'isknot':dots_isknot,
                                                          'mid':dots_mid,
                                                          'fit':dots_fit,
@@ -1252,7 +1253,7 @@ def binsqreg(y, x, w=None, data=None, at=None, quantile=0.5, deriv=0,
             line_fit, line_se = binsreg_pred(basis, model_line, type = "xb",deriv=deriv, wvec=eval_w)
             if line_s == 0 or line_s-deriv <= 0: line_fit[line_isknot==1] = np.nan
             data_line = binsreg_output_frame(byvals[i], {'x': line_x,
-                                                         'bin': line_bin,
+                                                         'bin': line_bin + 1,
                                                          'isknot': line_isknot,
                                                          'mid': line_mid,
                                                          'fit': line_fit,
@@ -1285,7 +1286,7 @@ def binsqreg(y, x, w=None, data=None, at=None, quantile=0.5, deriv=0,
             if eval_w is not None and deriv==0:
                 poly_fit = poly_fit + np.sum(beta_poly[polyreg+1:]*eval_w)
             data_poly = binsreg_output_frame(byvals[i], {'x': poly_x,
-                                                         'bin': poly_bin,
+                                                         'bin': poly_bin + 1,
                                                          'isknot': poly_isknot,
                                                          'mid': poly_mid,
                                                          'fit': poly_fit,
@@ -1322,7 +1323,7 @@ def binsqreg(y, x, w=None, data=None, at=None, quantile=0.5, deriv=0,
                 polyci_r = polyci_fit + polyci_arm
 
                 data_polyci = binsreg_output_frame(byvals[i], {'x': polyci_x,
-                                                               'bin': polyci_bin,
+                                                               'bin': polyci_bin + 1,
                                                                'isknot': polyci_isknot,
                                                                'mid': polyci_mid,
                                                                'polyci_l': polyci_l,
@@ -1344,7 +1345,7 @@ def binsqreg(y, x, w=None, data=None, at=None, quantile=0.5, deriv=0,
                     ci_x += xmean
                 else:
                     xcat  = FindInterval(x_sub, knot)
-                    ci_x += [np.mean(x_sub[xcat==i]) for i in range(len(knot)-1)]
+                    ci_x += binsreg_bin_means(x_sub, xcat, len(knot)-1, weights_sub)
                 ci_bin += list(range(nbins))
                 ci_isknot += [0]*nbins
                 ci_mid += [0]*nbins
@@ -1380,7 +1381,7 @@ def binsqreg(y, x, w=None, data=None, at=None, quantile=0.5, deriv=0,
             ci_l[ci_isknot==1] = np.nan
             ci_r[ci_isknot==1] = np.nan
             data_ci = binsreg_output_frame(byvals[i], {'x': ci_x,
-                                                       'bin': ci_bin,
+                                                       'bin': np.asarray(ci_bin) + 1,
                                                        'isknot': ci_isknot,
                                                        'mid': ci_mid,
                                                        'ci_l': ci_l,
@@ -1449,7 +1450,7 @@ def binsqreg(y, x, w=None, data=None, at=None, quantile=0.5, deriv=0,
                 cb_l[cb_isknot==1] = np.nan
                 cb_r[cb_isknot==1] = np.nan
             data_cb = binsreg_output_frame(byvals[i], {'x': cb_x,
-                                                       'bin': cb_bin,
+                                                       'bin': cb_bin + 1,
                                                        'isknot': cb_isknot,
                                                        'mid': cb_mid,
                                                        'cb_l': cb_l,

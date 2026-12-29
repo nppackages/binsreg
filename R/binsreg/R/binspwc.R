@@ -79,7 +79,9 @@
 #'@param  simsseed  seed for simulation.
 #'@param  vce procedure to compute the variance-covariance matrix estimator. For least squares regression and generalized linear regression, the allowed options are the same as that for \code{\link{binsreg}} or \code{\link{binsqreg}}.
 #'            For quantile regression, the allowed options are the same as that for \code{\link{binsqreg}}.
-#'@param  cluster cluster ID. Used for compute cluster-robust standard errors.
+#'@param  cluster cluster ID for cluster-robust inference. For quantile regression,
+#'             use \code{vce="boot"} to obtain clustered inference. Other quantile
+#'             methods use cluster IDs for selection only and issue a warning.
 #'@param  asyvar  if true, the standard error of the nonparametric component is computed and the uncertainty related to control
 #'                variables is omitted. Default is \code{asyvar=FALSE}, that is, the uncertainty related to control variables is taken into account.
 #'@param  dfcheck adjustments for minimum effective sample size checks, which take into account number of unique
@@ -95,8 +97,10 @@
 #'                   \item \code{"veryfew"} forces the function to proceed as if \code{x} has only a few number of mass points (i.e., distinct values).
 #'                                          In other words, forces the function to proceed as if the mass point and degrees of freedom checks were failed.
 #'                   }
-#'@param  weights an optional vector of weights to be used in the fitting process. Should be \code{NULL} or
-#'                a numeric vector. For more details, see \code{\link{lm}}.
+#'@param  weights optional nonnegative relative weights, one per observation.
+#'             Observations with zero or missing weights are excluded before selection and fitting.
+#'             Quantile-spaced bins and sample means and medians use these weights.
+#'             Sample counts refer to the retained observations.
 #'@param  subset  optional rule specifying a subset of observations to be used.
 #'@param  numdist  number of distinct values for selection. Used to speed up computation.
 #'@param  numclust number of clusters for selection. Used to speed up computation.
@@ -186,16 +190,16 @@ binspwc <- function(y, x, w=NULL,data=NULL, estmethod="reg", family=gaussian(),
   ####################
 
   # variable name
-  xname <- deparse(substitute(x), width.cutoff = 500L)
-  yname <- deparse(substitute(y), width.cutoff = 500L)
-  byname <- deparse(substitute(by), width.cutoff = 500L)
+  xname <- binsreg.arg.name(substitute(x))
+  yname <- binsreg.arg.name(substitute(y))
+  byname <- binsreg.arg.name(substitute(by))
   if (byname == "NULL") {
     print("by variable is required.")
     stop()
   }
-  weightsname <- deparse(substitute(weights), width.cutoff = 500L)
-  subsetname  <- deparse(substitute(subset), width.cutoff = 500L)
-  clustername <- deparse(substitute(cluster), width.cutoff = 500L)
+  weightsname <- binsreg.arg.name(substitute(weights))
+  subsetname  <- binsreg.arg.name(substitute(subset))
+  clustername <- binsreg.arg.name(substitute(cluster))
 
   # extract y, x, w, weights, subset, if needed (w as a matrix, others as vectors)
   # generate design matrix for covariates W
@@ -204,7 +208,7 @@ binspwc <- function(y, x, w=NULL,data=NULL, estmethod="reg", family=gaussian(),
     if (is.data.frame(y)) y <- y[,1]
     if (is.data.frame(x)) x <- x[,1]
     if (!is.null(w)) {
-      if (is.vector(w)) {
+      if (is.atomic(w) && is.null(dim(w))) {
         w <- as.matrix(w)
         if (is.character(w)) {
           w <- model.matrix(~w)[,-1,drop=F]
@@ -219,21 +223,21 @@ binspwc <- function(y, x, w=NULL,data=NULL, estmethod="reg", family=gaussian(),
       }
     }
   } else {
-    if (xname %in% names(data)) x <- data[,xname]
-    if (yname %in% names(data)) y <- data[,yname]
+    if (xname %in% names(data)) x <- data[[xname]]
+    if (yname %in% names(data)) y <- data[[yname]]
     if (byname != "NULL") if (byname %in% names(data)) {
-      by <- data[,byname]
+      by <- data[[byname]]
     }
     if (weightsname != "NULL") if (weightsname %in% names(data)) {
-      weights <- data[,weightsname]
+      weights <- data[[weightsname]]
     }
     if (subsetname != "NULL") if (subsetname %in% names(data))  {
-      subset  <- data[,subsetname]
+      subset  <- data[[subsetname]]
     }
     if (clustername != "NULL") if (clustername %in% names(data)) {
-      cluster <- data[,clustername]
+      cluster <- data[[clustername]]
     }
-    if (deparse(substitute(w), width.cutoff = 500L)[1]!="NULL") {
+    if (!is.null(substitute(w))) {
       if (is.formula(w)) {
         if (is.data.frame(at)) {
           if (ncol(data)!=ncol(at)) {
@@ -250,7 +254,8 @@ binspwc <- function(y, x, w=NULL,data=NULL, estmethod="reg", family=gaussian(),
           w <- w[-nrow(w),, drop=F]
         }
       } else {
-        if (deparse(substitute(w), width.cutoff = 500L) %in% names(data)) w <- data[,deparse(substitute(w), width.cutoff = 500L)]
+        wname <- binsreg.arg.name(substitute(w))
+        if (wname %in% names(data)) w <- data[[wname]]
         w <- as.matrix(w)
         if (is.character(w)) {
           w <- model.matrix(~w)[,-1,drop=F]
@@ -264,6 +269,7 @@ binspwc <- function(y, x, w=NULL,data=NULL, estmethod="reg", family=gaussian(),
   else             nwvar <- 0
 
   # extract subset
+  if (!is.null(weights)) weights <- binsreg.weights(weights, length(x))
   if (!is.null(subset)) {
     y <- y[subset]
     x <- x[subset]
@@ -276,8 +282,8 @@ binspwc <- function(y, x, w=NULL,data=NULL, estmethod="reg", family=gaussian(),
   na.ok <- complete.cases(x) & complete.cases(y)
   if (!is.null(w))  na.ok <- na.ok & complete.cases(w)
   if (!is.null(by)) na.ok <- na.ok & complete.cases(by)
-  if (!is.null(weights)) na.ok <- na.ok & complete.cases(weights)
   if (!is.null(cluster)) na.ok <- na.ok & complete.cases(cluster)
+  if (!is.null(weights)) na.ok <- binsreg.weight.mask(weights, na.ok)
 
   y  <- y[na.ok]
   x  <- x[na.ok]
@@ -338,6 +344,7 @@ binspwc <- function(y, x, w=NULL,data=NULL, estmethod="reg", family=gaussian(),
   } else if (estmethod=="qreg") {
     estmethod.name <- "quantile regression"
     if (is.null(vce)) vce <- "nid"
+    binsreg.qreg.cluster(vce, cluster)
     if (vce=="iid") {
       vce.select <- "const"
     } else {
@@ -543,10 +550,12 @@ binspwc <- function(y, x, w=NULL,data=NULL, estmethod="reg", family=gaussian(),
   # Extract byvals in by ######
   byvals <- sort(unique(by))
   ngroup <- length(byvals)
+  if (ngroup < 2L) stop("At least two groups are required.")
 
   # extract the range for each group
   xrange <- sapply(byvals, function(byv) range(x[by == byv]))
   xminmat <- xrange[1,]; xmaxmat <- xrange[2,]
+  if (max(xminmat) >= min(xmaxmat)) stop("Groups need a common interval of x values.")
 
   knot <- NULL
   knotlistON <- F
@@ -679,7 +688,7 @@ binspwc <- function(y, x, w=NULL,data=NULL, estmethod="reg", family=gaussian(),
     if (es) {
       knot <- genKnot.es(xmin, xmax, nbins_all)
     } else {
-      knot <- genKnot.qs(x, nbins_all)
+      knot <- genKnot.qs(x, nbins_all, weights)
     }
   }
 
@@ -722,7 +731,7 @@ binspwc <- function(y, x, w=NULL,data=NULL, estmethod="reg", family=gaussian(),
         eval.w <- colWeightedMeans(x=w, w=weights)
         if (!is.null(w.factor)) eval.w[w.factor] <- 0
       } else if (at=="median") {
-        eval.w <- colWeightedMedians(x=w, w=weights)
+        eval.w <- binsreg.medians(x=w, w=weights)
         if (!is.null(w.factor)) eval.w[w.factor] <- 0
       } else if  (at=="zero") {
         eval.w <- rep(0, nwvar)
@@ -878,7 +887,7 @@ binspwc <- function(y, x, w=NULL,data=NULL, estmethod="reg", family=gaussian(),
     ####################################
     if (is.null(knot)) {
       if (es) knot <- genKnot.es(xmin, xmax, nbins)
-      else    knot <- genKnot.qs(x.sub, nbins)
+      else    knot <- genKnot.qs(x.sub, nbins, weights.sub)
     }
 
     # knot for few mass points
@@ -927,7 +936,7 @@ binspwc <- function(y, x, w=NULL,data=NULL, estmethod="reg", family=gaussian(),
       pred.sha.0  <- linkinv.1(fit.0)
 
       if (asyvar | deriv==0) {
-        pred.sha$se  <- pred.sha.0 * pred.sha$se
+        pred.sha$se  <- abs(pred.sha.0) * pred.sha$se
         if (deriv == 0) pred.sha$fit <- linkinv(pred.sha$fit)
         if (deriv == 1) pred.sha$fit <- pred.sha.0 * pred.sha$fit
       } else {
@@ -1019,7 +1028,7 @@ binspwc <- function(y, x, w=NULL,data=NULL, estmethod="reg", family=gaussian(),
           if (is.infinite(lp)) {
             stat <- max(abs(tval))
           } else {
-            stat <- mean(tval^lp)^(1/lp)
+            stat <- mean(abs(tval)^lp)^(1/lp)
           }
         }
         tstat[counter,1] <- stat

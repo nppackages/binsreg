@@ -258,8 +258,10 @@ def binsreg(y, x, w=None, data=None, at=None, deriv=0,
                                In other words, forces the function to proceed as if the mass point and degrees of freedom checks were failed.
     
     weights : array
-        An optional vector of weights to be used in the fitting process. Should be None or
-        a numeric vector.
+        Optional nonnegative relative weights, one per observation. Rows with
+        missing or zero weights are omitted before selection and fitting.
+        Quantile-spaced bins and sample means and medians use the weights.
+        Sample counts refer to retained rows.
     
     subset : array
         Optional rule specifying a subset of observations to be used.
@@ -345,7 +347,7 @@ def binsreg(y, x, w=None, data=None, at=None, deriv=0,
             else:
                 raise Exception("y column not found in data.")
         if w is not None:
-            w = list(w)
+            w = [w] if isinstance(w, str) else list(w)
             if all(isinstance(i, str) for i in w):
                 if set(w).issubset(data.columns): w = data[w]
                 else: raise Exception("w columns not found in data.")
@@ -381,7 +383,7 @@ def binsreg(y, x, w=None, data=None, at=None, deriv=0,
     if cluster is not None:
         cluster = np.array(cluster).reshape(len(cluster),-1)
     if weights is not None:
-        weights = np.array(weights).reshape(len(weights),-1)
+        weights = binsreg_weights(weights, len(x))
 
     # extract subset
     if subset is not None:
@@ -397,8 +399,8 @@ def binsreg(y, x, w=None, data=None, at=None, deriv=0,
     na_ok = complete_cases(x) & complete_cases(y)
     if w is not None:  na_ok = na_ok & complete_cases(w)
     if by is not None: na_ok = na_ok & complete_cases(by)
-    if weights is not None: na_ok = na_ok & complete_cases(weights)
     if cluster is not None: na_ok = na_ok & complete_cases(cluster)
+    if weights is not None: na_ok = binsreg_weight_mask(weights, na_ok)
 
     y  = y[na_ok]
     x  = x[na_ok]
@@ -780,7 +782,7 @@ def binsreg(y, x, w=None, data=None, at=None, deriv=0,
             if eN <= dfcheck[0]+dotspcheck+1+qrot:
                 warnings.warn("Too small effective sample size for bin selection. # of mass of points or clusters used and by option ignored.")
                 fullfewobs = True
-                byvals = "Full Sample"
+                byvals = ["Full Sample"]
                 es = False
                 position = "Quantile-spaced"
         if not fullfewobs:
@@ -869,7 +871,7 @@ def binsreg(y, x, w=None, data=None, at=None, deriv=0,
         knotlistON = True
         nbins_full = nbins
         if es: knot = genKnot_es(xmin, xmax, nbins)
-        else: knot = genKnot_qs(x, nbins)
+        else: knot = genKnot_qs(x, nbins, weights)
 
     knot_all = None
     if knotlistON: knot_all = knot.copy()    # universal knot sequence
@@ -1074,10 +1076,10 @@ def binsreg(y, x, w=None, data=None, at=None, deriv=0,
         if knot is None:
             if not fewmass:
                 if es: knot = genKnot_es(xmin, xmax, nbins)
-                else: knot = genKnot_qs(x_sub, nbins)
+                else: knot = genKnot_qs(x_sub, nbins, weights_sub)
         else:
             if fewobs and (not np.isnan(Ndist)) and (eN!=Ndist):
-                knot = genKnot_qs(x_sub, nbins)
+                knot = genKnot_qs(x_sub, nbins, weights_sub)
 
         # knot for few mass points
         if fewmass:
@@ -1190,7 +1192,7 @@ def binsreg(y, x, w=None, data=None, at=None, deriv=0,
             dots_mid = []
             if dotsmean!=0:
                 xcat  = FindInterval(x_sub, knot)
-                xmean = [np.mean(x_sub[xcat==i]) for i in range(len(knot)-1)]
+                xmean = binsreg_bin_means(x_sub, xcat, len(knot)-1, weights_sub)
                 dots_x += xmean
                 dots_bin += list(range(nbins))
                 dots_isknot += [0]*nbins
@@ -1335,7 +1337,7 @@ def binsreg(y, x, w=None, data=None, at=None, deriv=0,
                     ci_x += xmean
                 else:
                     xcat  = FindInterval(x_sub, knot)
-                    ci_x += [np.mean(x_sub[xcat==i]) for i in range(len(knot)-1)]
+                    ci_x += binsreg_bin_means(x_sub, xcat, len(knot)-1, weights_sub)
                 ci_bin += list(range(nbins))
                 ci_isknot += [0]*nbins
                 ci_mid += [0]*nbins

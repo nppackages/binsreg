@@ -2,6 +2,15 @@
 
 Notable project changes are listed from newest to oldest.
 
+## 2026-12-29 - R and Stata 2.2.2 and Python 3.2.3
+
+- Extended the Python weight corrections contributed by @tomo3141592653 in [PR #16](https://github.com/nppackages/binsreg/pull/16). R and Python now use relative weights in bin selection, quantile knots, within-bin locations, control summaries and fitting. Zero-weight rows leave the sample before selection. R counts only observed cluster levels after filtering.
+- Preserved exact rank ties in R and Python and full-precision cutpoints in Stata. Stata's `binsregselect` now returns evenly spaced knots over the full score range and uses the original score-weight pairs to reconstruct quantile knots after subsampling. Previously reported bin counts and IMSE constants can change.
+- Corrected two-sided finite Lp statistics in `binspwc` across all three languages. Taking absolute deviations before raising them to a power makes results invariant to group order, including for fractional powers. Pairwise comparisons require overlapping score ranges.
+- Corrected confidence limits for decreasing inverse links in all three languages. The fitted derivative retains its sign.
+- R and Python warn when quantile inference ignores clustering. R supports clustered quantile inference with `vce="boot"`. Python retains converged quantile fits, retries failed fits with SciPy HiGHS and a warning, uses weighted spread estimates, and reduces out-of-range bandwidths near the tails.
+- Python `binsglm` and `binsqreg` now return one-based bin IDs in plot data, consistent with their bin tables and `binsreg`.
+
 ## 2026-12-24 - R 2.2.1 and Python 3.2.2
 
 - Fixed the fallback for regressors with few distinct values in `binsreg`, `binsglm`, and `binsqreg` ([#14](https://github.com/nppackages/binsreg/issues/14)). Each observed value gets its own dot, including when there is only one value. Grouped fits in Python now use each group's own outcomes.

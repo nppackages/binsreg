@@ -4,6 +4,7 @@
 # Authors: Matias D. Cattaneo, Richard K. Crump, Max H. Farrell, Yingjie Feng, Ricardo Masini
 # binsreg package supporting classes and functions
 
+import re
 import numpy as np
 import pandas as pd
 from numpy.linalg import solve
@@ -897,7 +898,7 @@ def binsreg_sim_num_denom(basis, vcv, pos, sigma_root=None):
     return num, denom, sigma_root
 
 def complete_cases(x):
-    return np.all(np.invert(np.isnan(x)), axis = 1)
+    return np.all(pd.notna(x), axis=1)
 
 def genKnot_es(xmin, xmax, J):
     return np.linspace(xmin,xmax,J+1)
@@ -937,28 +938,68 @@ def binsreg_quantile(x, q, axis=None):
             return out.item()
     return out
 
-# Quantile knot list (including xmin and xmax as boundaries)
-def genKnot_qs(x, J):
-    return binsreg_quantile(x, np.linspace(0,1,J+1))
+def binsreg_weights(weights, n):
+    w = np.asarray(weights, dtype=float)
+    if w.shape not in ((n,), (n, 1)):
+        raise ValueError("weights must supply one value per observation")
+    return w.reshape(n, 1)
+
+
+def binsreg_weight_mask(weights, mask):
+    w = weights[:, 0]
+    if np.any(np.isinf(w)) or np.any(w < 0):
+        raise ValueError("weights must be finite and nonnegative")
+    keep = mask & (w > 0)
+    if not np.any(keep):
+        raise ValueError("No complete observations with positive weights")
+    return keep
+
+
+def binsreg_weighted_quantile(x, q, weights):
+    """Stata _pctile convention. Average adjacent values at a cumulative-weight tie."""
+    x = np.asarray(x, dtype=float).reshape(-1)
+    w = np.asarray(weights, dtype=float).reshape(-1)
+    keep = w > 0
+    if not np.any(keep):
+        raise ValueError("At least one positive weight is required")
+    x, w = x[keep], w[keep]
+    order = np.argsort(x, kind="stable")
+    x = x[order]
+    cum = np.cumsum(w[order] / w.max(), dtype=np.longdouble)
+    q = np.asarray(q)
+    target = q * cum[-1]
+    tol = 16 * np.finfo(float).eps * cum[-1]
+    lo = np.searchsorted(cum, target - tol)
+    hi = np.minimum(np.searchsorted(cum, target + tol, side="right"), len(x)-1)
+    return np.where(q == 0, x[0], np.where(q == 1, x[-1], (x[lo] + x[hi]) / 2))
+
+
+def genKnot_qs(x, J, weights=None):
+    if weights is None:
+        # Multiply before dividing so exact rank ties survive (e.g. 3/10 of 100).
+        x = np.sort(np.asarray(x, dtype=float).reshape(-1))
+        pos = np.arange(J+1, dtype=float) * len(x) / J
+        lo = np.maximum(1, np.ceil(pos).astype(int)) - 1
+        hi = np.minimum(len(x)-1, np.floor(pos).astype(int))
+        return 0.5 * x[lo] + 0.5 * x[hi]
+    return binsreg_weighted_quantile(x, np.arange(J+1) / J, weights)
+
+
+def binsreg_bin_means(x, xcat, nbins, weights):
+    if weights is None:
+        return [np.mean(x[xcat == i]) for i in range(nbins)]
+    idx = xcat.reshape(-1)
+    w = weights.reshape(-1)
+    total = np.bincount(idx, weights=w, minlength=nbins)
+    sums = np.bincount(idx, weights=w*x.reshape(-1), minlength=nbins)
+    return np.divide(sums, total, out=np.full(nbins, np.nan), where=total > 0).tolist()
+
 
 def FindInterval(x,knot):
     bin_index = np.searchsorted(knot, x, side="left") - 1
     bin_index[x == knot[0]] = 0
     bin_index[x == knot[-1]] = len(knot) - 2
     return bin_index
-
-def FindIntervalStataIrcode(x, knot):
-    x = np.asarray(x).reshape(-1)
-    knot = np.asarray(knot).reshape(-1)
-    if len(knot) <= 2:
-        return np.zeros(len(x), dtype=int)
-
-    # Stata's irecode() cut list is built through local macro expansion in
-    # binsreg_irecode.  For normalized selector knots this matches %18.0g,
-    # which rounds [0,1] cutpoints to 16 decimal places before comparison.
-    cutpoints = np.array([float(f"{value:.16f}") for value in knot[1:-1]])
-    bin_index = np.searchsorted(cutpoints, x, side="left")
-    return np.clip(bin_index, 0, len(knot) - 2).astype(int)
 
 def binsreg_bin_counts(x, knot, nbins):
     if nbins == len(knot):
@@ -992,31 +1033,17 @@ def binsreg_checklocalmass(x, J, es, knot = None):
     n = [len(np.unique(x[position==i])) for i in range(J)]
     return np.min(n)
 
-def colWeightedMeans(x, w = None):
-    if w is not None: 
-        x = x*(w/np.sum(w))
-        return x.sum(0)
-    else:
+def colWeightedMeans(x, w=None):
+    if w is None:
         return x.mean(0)
+    return np.average(x, axis=0, weights=np.asarray(w).reshape(-1))
 
-def colWeightedMedians(x, w = None):
-    if w is None: return binsreg_quantile(x, 0.5, axis=0)
-    x = np.asarray(x)
-    w = np.asarray(w, dtype=float).reshape(-1)
-    keep = w > 0
-    x = x[keep]
-    w = w[keep] / np.max(w)
-    out = np.empty(x.shape[1])
-    for j in range(x.shape[1]):
-        order = np.argsort(x[:,j], kind="stable")
-        xs = x[order,j]
-        cumw = np.cumsum(w[order])
-        half = cumw[-1]/2
-        lower = min(np.searchsorted(cumw, half*(1-1e-12), side="left"), len(xs)-1)
-        upper = min(np.searchsorted(cumw, half*(1+1e-12), side="right"), len(xs)-1)
-        # average the two middle values, as in the unweighted type-2 quantile
-        out[j] = (xs[lower] + xs[upper])/2
-    return out
+
+def colWeightedMedians(x, w=None):
+    if w is None:
+        return binsreg_quantile(x, 0.5, axis=0)
+    return np.array([binsreg_weighted_quantile(col, 0.5, w) for col in np.asarray(x).T])
+
 
 # grid generation
 def binsreg_grid(knot, ngrid, addmore = False):
@@ -1167,6 +1194,19 @@ def binsreg_lstsq_fit(y, x, weights=None, cov_type=None, cluster=None):
     return binsreg_fast_lm(params, fittedvalues, cov_state=cov_state)
 
 
+def binsreg_family(dist, link=None):
+    """Construct a statsmodels family from the documented class names."""
+    family = getattr(sm.families, dist, None) if isinstance(dist, str) else None
+    if not isinstance(family, type) or not issubclass(family, sm.families.Family):
+        raise ValueError(f"Unknown GLM family: {dist!r}")
+    if link is None:
+        return family()
+    link_class = getattr(sm.families.links, link, None) if isinstance(link, str) else None
+    if not isinstance(link_class, type) or not issubclass(link_class, sm.families.links.Link):
+        raise ValueError(f"Unknown GLM link: {link!r}")
+    return family(link=link_class())
+
+
 def binsreg_glm_family_kind(family_obj):
     return (
         family_obj.__class__.__name__,
@@ -1214,9 +1254,34 @@ def binsreg_solve_qr_step(xtx, xty):
         return np.dot(np.linalg.pinv(xtx), xty)
 
 
+def binsreg_qreg_options(vce, cluster, options):
+    if cluster is not None:
+        warnings.warn("Quantile regression uses cluster IDs for bin selection only. "
+                      "Quantile standard errors and tests are not cluster-robust.",
+                      stacklevel=3)
+    options.setdefault("vcov", "iid" if vce == "iid" else "robust")
+
+
+def binsreg_qreg_highs(y, x, q, weights):
+    """Minimize weighted check loss with free slopes and nonnegative residual parts."""
+    from scipy.optimize import linprog
+    from scipy.sparse import eye, hstack
+
+    n, k = x.shape
+    w = np.ones(n) if weights is None else weights
+    identity = eye(n, format="csc")
+    objective = np.concatenate((np.zeros(k), q*w, (1-q)*w))
+    result = linprog(objective, A_eq=hstack((x, identity, -identity), format="csc"),
+                     b_eq=y, bounds=[(None, None)]*k + [(0, None)]*(2*n),
+                     method="highs")
+    if not result.success:
+        raise RuntimeError(f"Quantile regression failed with HiGHS: {result.message}")
+    return result.x[:k]
+
+
 def binsreg_qreg_fit(y, x, q=0.5, vcov="robust", kernel="epa", bandwidth="hsheather",
                      max_iter=1000, p_tol=1e-6, _inplace_xstar=False, weights=None, **kwargs):
-    if q <= 0 or q >= 1:
+    if not 0 < q < 1:
         raise Exception("q must be strictly between 0 and 1")
 
     if kernel not in kernels:
@@ -1241,13 +1306,15 @@ def binsreg_qreg_fit(y, x, q=0.5, vcov="robust", kernel="epa", bandwidth="hsheat
         keep = weights > 0
         endog, exog, weights = endog[keep], exog[keep], weights[keep]
         weights = weights / np.mean(weights)
+    if max_iter < 1 or not np.isfinite(p_tol) or p_tol <= 0:
+        raise ValueError("max_iter and p_tol must be positive")
     nobs = len(endog)
     n_iter = 0
     wexog = exog if weights is None else exog * weights[:, np.newaxis]
     xstar = wexog
     xstar_buffer = None
     beta = np.ones(exog.shape[1])
-    diff = 10
+    diff = np.inf
     cycle = False
     history = {"params": [], "mse": []}
 
@@ -1279,24 +1346,41 @@ def binsreg_qreg_fit(y, x, q=0.5, vcov="robust", kernel="epa", bandwidth="hsheat
             for ii in range(2, 10):
                 if np.all(beta == history["params"][-ii]):
                     cycle = True
-                    warnings.warn("Convergence cycle detected", ConvergenceWarning)
                     break
 
-    if n_iter == max_iter:
-        warnings.warn(
-            "Maximum number of iterations (" + str(max_iter) + ") reached.",
-            IterationLimitWarning,
-        )
+    if not np.isfinite(diff) or diff > p_tol:
+        limit = n_iter >= max_iter
+        reason = f"iteration limit ({max_iter})" if limit else "nonconvergence"
+        warnings.warn(f"Quantile regression reached {reason}. Retrying with HiGHS.",
+                      IterationLimitWarning if limit else ConvergenceWarning, stacklevel=2)
+        beta = binsreg_qreg_highs(endog, exog, q, weights)
+        history["params"].append(beta)
 
     e = endog - np.dot(exog, beta)
-    iqre = binsreg_quantile(e, 0.75) - binsreg_quantile(e, 0.25)
-    h = bandwidth_fn(nobs, q)
-    h = min(np.std(endog), iqre / 1.34) * (norm.ppf(q + h) - norm.ppf(q - h))
-
     if weights is None:
-        fhat0 = 1.0 / (nobs * h) * np.sum(kernel_fn(e / h))
+        iqre = binsreg_quantile(e, 0.75) - binsreg_quantile(e, 0.25)
+        spread = np.std(endog)
     else:
-        fhat0 = 1.0 / (nobs * h) * np.sum(weights * kernel_fn(e / h))
+        q1, q3 = binsreg_weighted_quantile(e, [0.25, 0.75], weights)
+        iqre = q3 - q1
+        mu = np.average(endog, weights=weights)
+        spread = np.sqrt(np.average((endog-mu)**2, weights=weights))
+
+    h = bandwidth_fn(nobs, q)
+    if not np.isfinite(h) or h <= 0:
+        raise ValueError("Quantile bandwidth must be positive and finite")
+    # As in quantreg, shrink a tail bandwidth until both normal quantiles exist.
+    while q - h <= 0 or q + h >= 1:
+        h /= 2
+    h = min(spread, iqre / 1.34) * (norm.ppf(q + h) - norm.ppf(q - h))
+    if h > 0 and np.isfinite(h):
+        fhat0 = np.average(kernel_fn(e / h), weights=weights) / h
+    else:
+        fhat0 = np.nan
+    if not np.isfinite(fhat0) or fhat0 <= 0:
+        warnings.warn("Residual density unavailable. Quantile standard errors are undefined.",
+                      stacklevel=2)
+        fhat0 = np.nan
 
     xtx = np.dot(wexog.T, exog)
     if vcov == "robust":
@@ -1365,7 +1449,13 @@ def binsreg_fit(y, x, weights = None, family = None, is_qreg = False, quantile =
             model = sm.WLS(y, x, weights=weights)
         return model.fit(**fit_kwargs)
 
-    family_obj = eval(family) if isinstance(family, str) else family
+    family_obj = family
+    if isinstance(family, str):
+        # Support the original internal string form without evaluating expressions.
+        match = re.fullmatch(r"sm\.families\.(\w+)\((?:sm\.families\.links\.(\w+)\(\))?\)", family)
+        if not match:
+            raise ValueError("Expected a statsmodels GLM family")
+        family_obj = binsreg_family(*match.groups())
     model_kwargs = {"family": family_obj}
     if weights is not None:
         model_kwargs["var_weights"] = weights
@@ -1639,7 +1729,7 @@ def binsreg_summ(x, w = None, std=False):
         if std: sig = np.std(x,ddof = 1)
     else:
         mu = np.average(x,weights = w)
-        if std: sig = np.sqrt(np.sum(w*(x-mu)**2)/(np.sum(w)-1))
+        if std: sig = np.sqrt(np.average((x-mu)**2, weights=w) * len(x)/(len(x)-1))
     return mu, sig
 
 # IMSE V constant
@@ -1835,8 +1925,8 @@ def binsregselect_dpi(y, x, w, p, s, deriv, vce, nbinsrot, es=False, cluster=Non
         x = x_norm
     ord = p+1
 
-    knot = genKnot_es(0, 1, J_rot) if es else genKnot_qs(x, J_rot)
-    bin_ind = FindIntervalStataIrcode(x, knot)
+    knot = genKnot_es(0, 1, J_rot) if es else genKnot_qs(x, J_rot, weights)
+    bin_ind = FindInterval(x, knot).reshape(-1)
 
     def get_basis(pp, ss, dd):
         return binsreg_spdes(x=x, p=pp, s=ss, knot=knot, deriv=dd, bin_ind=bin_ind)

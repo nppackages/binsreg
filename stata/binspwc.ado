@@ -1,4 +1,4 @@
-*! version 2.2 20-AUG-2026
+*! version 2.2.2 29-DEC-2026
 
 capture program drop binspwc
 program define binspwc, eclass
@@ -512,7 +512,7 @@ program define binspwc, eclass
      local bynum=r(r)
 	 if (`bynum'==1) {
 	    di as error "More than one group is required."
-		exit
+		exit 198
 	 }
 	 tempname xminmat xmaxmat Nmat
 	 matrix `xminmat'=J(`bynum', 1, .)
@@ -532,10 +532,14 @@ program define binspwc, eclass
 	 mata: st_local("Ntotal", strofreal(sum(st_matrix("`Nmat'"))))
 
 	 * define a common support for eval points
-	 mata: st_local("max_xmin", strofreal(max(st_matrix("`xminmat'")))); ///
-	       st_local("min_xmax", strofreal(min(st_matrix("`xmaxmat'")))); ///
-	 	   st_local("xmin", strofreal(min(st_matrix("`xminmat'")))); ///
-		   st_local("xmax", strofreal(max(st_matrix("`xmaxmat'"))))
+	 mata: st_local("max_xmin", strofreal(max(st_matrix("`xminmat'")), "%24.17e")); ///
+	       st_local("min_xmax", strofreal(min(st_matrix("`xmaxmat'")), "%24.17e")); ///
+           st_local("xmin", strofreal(min(st_matrix("`xminmat'")), "%24.17e")); ///
+		   st_local("xmax", strofreal(max(st_matrix("`xmaxmat'")), "%24.17e"))
+     if (`max_xmin'>=`min_xmax') {
+        di as error "Groups need a common interval of x values."
+        exit 198
+     }
 
 
 	 * Temp name in MATA
@@ -718,10 +722,7 @@ program define binspwc, eclass
 		 * Save in a knot list
          local knotlistON "T"
 		 if ("`binspos'"=="ES") {
-	        local stepsize=(`xmax'-`xmin')/`nbins_all'
-	        forvalues i=1/`=`nbins_all'+1' {
-		       mat `fullkmat'=(nullmat(`fullkmat') \ `=`xmin'+`stepsize'*(`i'-1)')
-		    }
+	        mata: st_matrix("`fullkmat'", rangen(`xmin', `xmax', `nbins_all'+1))
 	     }
 	     else if ("`binspos'"=="QS") {
 			 if (`nbins_all'==1)  mat `fullkmat'=(`xmin' \ `xmax')
@@ -837,8 +838,8 @@ program define binspwc, eclass
 		if ("`wtype'"=="f") sum `x_var' `conds' `wt', meanonly
 		else                sum `x_var' `conds', meanonly
 
-		local xmin=r(min)
-	    local xmax=r(max)
+		local xmin : display %24.17e r(min)
+	    local xmax : display %24.17e r(max)
 		local N=r(N)
 
 	    * Effective sample size
@@ -977,10 +978,7 @@ program define binspwc, eclass
 		}
 		else {
            if ("`pos'"=="ES") {
-	          local stepsize=(`xmax'-`xmin')/`nbins'
-	          forvalues i=1/`=`nbins'+1' {
-		         mat `kmat'=(nullmat(`kmat') \ `=`xmin'+`stepsize'*(`i'-1)')
-		      }
+	          mata: st_matrix("`kmat'", rangen(`xmin', `xmax', `nbins'+1))
 		   }
 	       else {
 		      if (`nbins'==1)  mat `kmat'=(`xmin' \ `xmax')
@@ -1089,7 +1087,7 @@ program define binspwc, eclass
 			   if (`deriv'==0) {
 			      mata: `fit0'=(`uni_basis', J(rows(`uni_basis'),1,1)#`wvec0')*st_matrix("`tsha_b'")
 				  mata: `fit'=binsreg_linkinv(`fit0', "`glm_link'", `glm_power'); ///
-				        `se'=binsreg_linkinv1(`fit0', "`glm_link'", `glm_power'):* ///
+				        `se'=abs(binsreg_linkinv1(`fit0', "`glm_link'", `glm_power')):* ///
 					         binsreg_pred((`uni_basis', J(rows(`uni_basis'),1,1)#`wvec'),.,st_matrix("`tsha_V'"),"se")[,2]
 			   }
 		   if (`deriv'==1) {
@@ -1104,7 +1102,7 @@ program define binspwc, eclass
 					       `se'=sqrt(rowsum((`Xm'*st_matrix("`tsha_V'")):*`Xm'))
 				  }
 				  else {
-					 mata: `se'=binsreg_linkinv1(`fit0', "`glm_link'", `glm_power'):*(binsreg_pred(`Xm',.,st_matrix("`tsha_V'"),"se")[,2])
+					 mata: `se'=abs(binsreg_linkinv1(`fit0', "`glm_link'", `glm_power')):*(binsreg_pred(`Xm',.,st_matrix("`tsha_V'"),"se")[,2])
 				  }
 				  mata: `fit'=binsreg_linkinv1(`fit0', "`glm_link'", `glm_power'):*`fit'
 			   }
@@ -1158,7 +1156,7 @@ program define binspwc, eclass
 				                                       sqrt((`denom'`counter':^2)+(`denom'`gr':^2)))), `counter', `gr')
 				 }
 				 else {
-				 mata: `tstat'[`counter2',.]=(mean(((`num'`counter'-`num'`gr'):/ ///
+				 mata: `tstat'[`counter2',.]=(mean(abs((`num'`counter'-`num'`gr'):/ ///
 				                                   sqrt((`denom'`counter':^2)+(`denom'`gr':^2))):^`lp')^(1/`lp'), `counter', `gr')
 				 }
 			  }
