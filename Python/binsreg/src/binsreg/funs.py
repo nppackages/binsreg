@@ -1000,8 +1000,23 @@ def colWeightedMeans(x, w = None):
         return x.mean(0)
 
 def colWeightedMedians(x, w = None):
-    if w is not None: x = x*(w/np.sum(w))
-    return binsreg_quantile(x, 0.5, axis=0)
+    if w is None: return binsreg_quantile(x, 0.5, axis=0)
+    x = np.asarray(x)
+    w = np.asarray(w, dtype=float).reshape(-1)
+    keep = w > 0
+    x = x[keep]
+    w = w[keep] / np.max(w)
+    out = np.empty(x.shape[1])
+    for j in range(x.shape[1]):
+        order = np.argsort(x[:,j], kind="stable")
+        xs = x[order,j]
+        cumw = np.cumsum(w[order])
+        half = cumw[-1]/2
+        lower = min(np.searchsorted(cumw, half*(1-1e-12), side="left"), len(xs)-1)
+        upper = min(np.searchsorted(cumw, half*(1+1e-12), side="right"), len(xs)-1)
+        # average the two middle values, as in the unweighted type-2 quantile
+        out[j] = (xs[lower] + xs[upper])/2
+    return out
 
 # grid generation
 def binsreg_grid(knot, ngrid, addmore = False):
@@ -1200,7 +1215,7 @@ def binsreg_solve_qr_step(xtx, xty):
 
 
 def binsreg_qreg_fit(y, x, q=0.5, vcov="robust", kernel="epa", bandwidth="hsheather",
-                     max_iter=1000, p_tol=1e-6, _inplace_xstar=False, **kwargs):
+                     max_iter=1000, p_tol=1e-6, _inplace_xstar=False, weights=None, **kwargs):
     if q <= 0 or q >= 1:
         raise Exception("q must be strictly between 0 and 1")
 
@@ -1219,9 +1234,17 @@ def binsreg_qreg_fit(y, x, q=0.5, vcov="robust", kernel="epa", bandwidth="hsheat
 
     endog = np.asarray(y).reshape(-1)
     exog = np.asarray(x)
+    all_exog = exog
+    if weights is not None:
+        # rescaled to mean one, so that constant weights change nothing
+        weights = np.asarray(weights, dtype=float).reshape(-1)
+        keep = weights > 0
+        endog, exog, weights = endog[keep], exog[keep], weights[keep]
+        weights = weights / np.mean(weights)
     nobs = len(endog)
     n_iter = 0
-    xstar = exog
+    wexog = exog if weights is None else exog * weights[:, np.newaxis]
+    xstar = wexog
     xstar_buffer = None
     beta = np.ones(exog.shape[1])
     diff = 10
@@ -1242,13 +1265,13 @@ def binsreg_qreg_fit(y, x, q=0.5, vcov="robust", kernel="epa", bandwidth="hsheat
         resid = np.abs(resid)
         if _inplace_xstar:
             if xstar_buffer is None:
-                xstar = exog / resid[:, np.newaxis]
+                xstar = wexog / resid[:, np.newaxis]
                 xstar_buffer = xstar
             else:
-                np.divide(exog, resid[:, np.newaxis], out=xstar_buffer)
+                np.divide(wexog, resid[:, np.newaxis], out=xstar_buffer)
                 xstar = xstar_buffer
         else:
-            xstar = exog / resid[:, np.newaxis]
+            xstar = wexog / resid[:, np.newaxis]
         diff = np.max(np.abs(beta - beta0))
         history["params"].append(beta)
 
@@ -1270,22 +1293,29 @@ def binsreg_qreg_fit(y, x, q=0.5, vcov="robust", kernel="epa", bandwidth="hsheat
     h = bandwidth_fn(nobs, q)
     h = min(np.std(endog), iqre / 1.34) * (norm.ppf(q + h) - norm.ppf(q - h))
 
-    fhat0 = 1.0 / (nobs * h) * np.sum(kernel_fn(e / h))
+    if weights is None:
+        fhat0 = 1.0 / (nobs * h) * np.sum(kernel_fn(e / h))
+    else:
+        fhat0 = 1.0 / (nobs * h) * np.sum(weights * kernel_fn(e / h))
 
-    xtx = np.dot(exog.T, exog)
+    xtx = np.dot(wexog.T, exog)
     if vcov == "robust":
         d = np.where(e > 0, (q / fhat0) ** 2, ((1 - q) / fhat0) ** 2)
         xtxi = np.linalg.pinv(xtx)
-        xtdx = np.dot(exog.T * d[np.newaxis, :], exog)
+        xtdx = np.dot(wexog.T * d[np.newaxis, :], wexog)
         cov = xtxi @ xtdx @ xtxi
     elif vcov == "iid":
-        cov = (1.0 / fhat0) ** 2 * q * (1 - q) * np.linalg.pinv(xtx)
+        xtxi = np.linalg.pinv(xtx)
+        if weights is None:
+            cov = (1.0 / fhat0) ** 2 * q * (1 - q) * xtxi
+        else:
+            cov = (1.0 / fhat0) ** 2 * q * (1 - q) * (xtxi @ np.dot(wexog.T, wexog) @ xtxi)
     else:
         raise Exception("vcov must be 'robust' or 'iid'")
 
     return binsreg_fast_qreg(
         beta,
-        np.dot(exog, beta),
+        np.dot(all_exog, beta),
         cov,
         q=q,
         iterations=n_iter,
@@ -1307,6 +1337,13 @@ def binsreg_fit(y, x, weights = None, family = None, is_qreg = False, quantile =
             and binsreg_oneway_cluster(cluster) is not None):
         return binsreg_lstsq_fit(y, x, weights=weights, cov_type=cov_type, cluster=cluster)
 
+    if family is not None and weights is not None:
+        # statsmodels returns a NaN covariance when a weight is zero
+        weights = np.asarray(weights, dtype=float).reshape(-1)
+        keep = weights != 0
+        y, x, weights = np.asarray(y)[keep], np.asarray(x)[keep], weights[keep]
+        if cluster is not None: cluster = np.asarray(cluster)[keep]
+
     fit_kwargs = {}
     if cluster is not None:
         fit_kwargs["cov_type"] = "cluster"
@@ -1318,6 +1355,7 @@ def binsreg_fit(y, x, weights = None, family = None, is_qreg = False, quantile =
         fit_kwargs["q"] = quantile
         fit_kwargs.update(optmize)
         fit_kwargs["_inplace_xstar"] = qreg_inplace_xstar
+        fit_kwargs["weights"] = weights
         return binsreg_qreg_fit(y, x, **fit_kwargs)
 
     if family is None:
@@ -1330,7 +1368,7 @@ def binsreg_fit(y, x, weights = None, family = None, is_qreg = False, quantile =
     family_obj = eval(family) if isinstance(family, str) else family
     model_kwargs = {"family": family_obj}
     if weights is not None:
-        model_kwargs["weights"] = weights
+        model_kwargs["var_weights"] = weights
     fit_kwargs.update(optmize)
     if weights is None and len(optmize) == 0:
         family_name, link_name = binsreg_glm_family_kind(family_obj)
