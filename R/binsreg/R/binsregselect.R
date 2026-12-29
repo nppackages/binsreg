@@ -66,8 +66,10 @@
 #'@param  norotnorm if true, a uniform density rather than normal density used for ROT selection.
 #'@param  numdist  number of distinct values for selection. Used to speed up computation.
 #'@param  numclust number of clusters for selection. Used to speed up computation.
-#'@param  weights an optional vector of weights to be used in the fitting process. Should be \code{NULL} or
-#'                a numeric vector. For more details, see \code{\link{lm}}.
+#'@param  weights optional nonnegative relative weights, one per observation.
+#'             Observations with zero or missing weights are excluded before selection and fitting.
+#'             Quantile-spaced bins and sample means and medians use these weights.
+#'             Sample counts refer to the retained observations.
 #'@param  subset optional rule specifying a subset of observations to be used.
 #'@return \item{\code{nbinsrot.poly}}{ROT number of bins, unregularized.}
 #'        \item{\code{nbinsrot.regul}}{ROT number of bins, regularized.}
@@ -143,11 +145,11 @@ binsregselect <- function(y, x, w=NULL, data=NULL, deriv=0,
   ####################
   ### prepare data ###
   ####################
-  xname <- deparse(substitute(x), width.cutoff = 500L)
-  yname <- deparse(substitute(y), width.cutoff = 500L)
-  weightsname <- deparse(substitute(weights), width.cutoff = 500L)
-  subsetname  <- deparse(substitute(subset), width.cutoff = 500L)
-  clustername <- deparse(substitute(cluster), width.cutoff = 500L)
+  xname <- binsreg.arg.name(substitute(x))
+  yname <- binsreg.arg.name(substitute(y))
+  weightsname <- binsreg.arg.name(substitute(weights))
+  subsetname  <- binsreg.arg.name(substitute(subset))
+  clustername <- binsreg.arg.name(substitute(cluster))
 
   # capture w names for grid file
   wname <- NULL
@@ -159,8 +161,8 @@ binsregselect <- function(y, x, w=NULL, data=NULL, deriv=0,
     if (is.data.frame(x)) x <- x[,1]
     if (!is.null(w)) {
       if (is.matrix(w)) wname <- colnames(w)
-      if (is.vector(w)) {
-        wname <- deparse(substitute(w), width.cutoff = 500L)
+      if (is.atomic(w) && is.null(dim(w))) {
+        wname <- binsreg.arg.name(substitute(w))
         w <- as.matrix(w)
         if (is.character(w)) {
           w <- model.matrix(~w)[,-1,drop=F]
@@ -174,25 +176,25 @@ binsregselect <- function(y, x, w=NULL, data=NULL, deriv=0,
       }
     }
   } else {
-    if (xname %in% names(data)) x <- data[,xname]
-    if (yname %in% names(data)) y <- data[,yname]
+    if (xname %in% names(data)) x <- data[[xname]]
+    if (yname %in% names(data)) y <- data[[yname]]
     if (weightsname != "NULL") if (weightsname %in% names(data)) {
-      weights <- data[,weightsname]
+      weights <- data[[weightsname]]
     }
     if (subsetname != "NULL") if (subsetname %in% names(data))  {
-      subset  <- data[,subsetname]
+      subset  <- data[[subsetname]]
     }
     if (clustername != "NULL") if (clustername %in% names(data)) {
-      cluster <- data[,clustername]
+      cluster <- data[[clustername]]
     }
-    if (deparse(substitute(w), width.cutoff = 500L)[1]!="NULL") {
+    if (!is.null(substitute(w))) {
       if (is.formula(w)) {
         wname <- all.vars(w)
         w.model <- binsreg.model.mat(w, data=data)
         w <- w.model$design
       } else {
-        wname <- deparse(substitute(w), width.cutoff = 500L)
-        if (wname %in% names(data)) w <- data[,wname]
+        wname <- binsreg.arg.name(substitute(w))
+        if (wname %in% names(data)) w <- data[[wname]]
         w <- as.matrix(w)
         if (is.character(w)) w <- model.matrix(~w)[,-1,drop=F]
       }
@@ -203,6 +205,7 @@ binsregselect <- function(y, x, w=NULL, data=NULL, deriv=0,
   else             nwvar <- 0
 
   # extract subset
+  if (!is.null(weights)) weights <- binsreg.weights(weights, length(x))
   if (!is.null(subset)) {
     y <- y[subset]
     x <- x[subset]
@@ -213,8 +216,8 @@ binsregselect <- function(y, x, w=NULL, data=NULL, deriv=0,
 
   na.ok <- complete.cases(x) & complete.cases(y)
   if (!is.null(w)) na.ok <- na.ok & complete.cases(w)
-  if (!is.null(weights)) na.ok <- na.ok & complete.cases(weights)
   if (!is.null(cluster)) na.ok <- na.ok & complete.cases(cluster)
+  if (!is.null(weights)) na.ok <- binsreg.weight.mask(weights, na.ok)
 
   y <- y[na.ok]
   x <- x[na.ok]
@@ -351,6 +354,7 @@ binsregselect <- function(y, x, w=NULL, data=NULL, deriv=0,
 
   # take a subsample?
   x.full <- x
+  weights.full <- weights
   eN.sub <- eN; Ndist.sub <- Ndist; Nclust.sub <- Nclust
   if (!is.null(randcut)) {
     subsample <- (runif(N)<=randcut)
@@ -441,7 +445,7 @@ binsregselect <- function(y, x, w=NULL, data=NULL, deriv=0,
     J.rot.uniq <- J.rot.regul
     knot.rot.regul <- NULL
     if (!es & !is.na(J.rot.regul)) {
-       knot.rot.regul <- genKnot.qs(x, J.rot.regul)
+       knot.rot.regul <- genKnot.qs(x, J.rot.regul, weights)
        J.rot.uniq <- length(unique(knot.rot.regul[-1]))
     }
 
@@ -461,7 +465,7 @@ binsregselect <- function(y, x, w=NULL, data=NULL, deriv=0,
              if (es) {
                knot.rot.regul <- genKnot.es(min(x), max(x), J.rot.regul)
              } else {
-               knot.rot.regul <- genKnot.qs(x, J.rot.regul)
+               knot.rot.regul <- genKnot.qs(x, J.rot.regul, weights)
              }
            }
            uniqmin <- binsreg.checklocalmass(x, J.rot.regul, es, knot=knot.rot.regul) # mimic STATA
@@ -556,7 +560,7 @@ binsregselect <- function(y, x, w=NULL, data=NULL, deriv=0,
     if (es) {
       knot <- genKnot.es(min(x.full), max(x.full), Jselect)
     } else {
-      knot <- genKnot.qs(x.full, Jselect)
+      knot <- genKnot.qs(x.full, Jselect, weights.full)
     }
     knot <- c(knot[1], unique(knot[-1]))
     Jselect <- length(knot)-1

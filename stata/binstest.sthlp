@@ -1,5 +1,5 @@
 {smcl}
-{* *! version 2.2 20-AUG-2026}{...}
+{* *! version 2.2.2 29-DEC-2026}{...}
 {viewerjumpto "Syntax" "binstest##syntax"}{...}
 {viewerjumpto "Description" "binstest##description"}{...}
 {viewerjumpto "Options" "binstest##options"}{...}
@@ -262,6 +262,7 @@ In other words, forces the command to proceed as if the mass point and degrees o
 {p 4 8} {cmd:vce(}{it:{help vcetype}}{cmd:)} specifies the {it:vcetype} for variance estimation used by the commands {help regress##options:regress},
 {help logit##options:logit}, {help probit##options:probit},
 {help glm##options:glm}, {help qreg##qreg_options:qreg} or {cmd:reghdfe}. The default is {cmd:vce(robust)}.
+For quantile regression, specifying {cmd:vce(cluster} {it:clustvar}{cmd:)} issues a warning. Stata uses {cmd:vce(robust)} for inference.
 {p_end}
 
 {p 4 8} {opt asyvar(on/off)} specifies the method used to compute standard errors.

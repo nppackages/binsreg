@@ -1,5 +1,5 @@
 {smcl}
-{* *! version 2.2 20-AUG-2026}{...}
+{* *! version 2.2.2 29-DEC-2026}{...}
 {viewerjumpto "Syntax" "binsregselect##syntax"}{...}
 {viewerjumpto "Description" "binsregselect##description"}{...}
 {viewerjumpto "Options" "binsregselect##options"}{...}
@@ -166,6 +166,8 @@ This option is useful for extrapolating the optimal number of bins to larger (or
 
 {p 4 8} {opt randcut(#)} specifies the upper bound on a uniformly distributed variable used to draw a subsample for bins selection.
 Observations for which {cmd:runiform()<=#} are used. # must be between 0 and 1.
+After subsampling, the command constructs the final knots from the full estimation sample, including its weights.
+{p_end}
     
 {marker examples}{...}
 {title:Examples}

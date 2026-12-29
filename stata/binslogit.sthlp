@@ -1,5 +1,5 @@
 {smcl}
-{* *! version 2.2 20-AUG-2026}{...}
+{* *! version 2.2.2 29-DEC-2026}{...}
 {viewerjumpto "Syntax" "binslogit##syntax"}{...}
 {viewerjumpto "Description" "binslogit##description"}{...}
 {viewerjumpto "Options" "binslogit##options"}{...}

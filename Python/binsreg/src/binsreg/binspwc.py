@@ -175,7 +175,8 @@ def binspwc(y, x, w=None,data=None, estmethod="reg", dist=None, link=None,
                         with hc3 weights.
     
     cluster: array 
-        Cluster ID. Used for compute cluster-robust standard errors.
+        Cluster ID for cluster-robust inference. In quantile regression,
+        clusters affect selection only and a warning is issued.
     
     asyvar : bool
         If true, the standard error of the nonparametric component is computed and the uncertainty related to control
@@ -197,8 +198,10 @@ def binspwc(y, x, w=None,data=None, estmethod="reg", dist=None, link=None,
                                In other words, forces the function to proceed as if the mass point and degrees of freedom checks were failed.
     
     weights : array
-        An optional vector of weights to be used in the fitting process. Should be None or
-        a numeric vector.
+        Optional nonnegative relative weights, one per observation. Rows with
+        missing or zero weights are omitted before selection and fitting.
+        Quantile-spaced bins and sample means and medians use the weights.
+        Sample counts refer to retained rows.
     
     subset : array
         Optional rule specifying a subset of observations to be used.
@@ -273,7 +276,7 @@ def binspwc(y, x, w=None,data=None, estmethod="reg", dist=None, link=None,
             else:
                 raise Exception("y column not found in data.")
         if w is not None:
-            w = list(w)
+            w = [w] if isinstance(w, str) else list(w)
             if all(isinstance(i, str) for i in w):
                 if set(w).issubset(data.columns): w = data[w]
                 else: raise Exception("w columns not found in data.")
@@ -309,7 +312,7 @@ def binspwc(y, x, w=None,data=None, estmethod="reg", dist=None, link=None,
     if cluster is not None:
         cluster = np.array(cluster).reshape(len(cluster),-1)
     if weights is not None:
-        weights = np.array(weights).reshape(len(weights),-1)
+        weights = binsreg_weights(weights, len(x))
 
     # extract subset
     if subset is not None:
@@ -325,8 +328,8 @@ def binspwc(y, x, w=None,data=None, estmethod="reg", dist=None, link=None,
     na_ok = complete_cases(x) & complete_cases(y)
     if w is not None:  na_ok = na_ok & complete_cases(w)
     if by is not None: na_ok = na_ok & complete_cases(by)
-    if weights is not None: na_ok = na_ok & complete_cases(weights)
     if cluster is not None: na_ok = na_ok & complete_cases(cluster)
+    if weights is not None: na_ok = binsreg_weight_mask(weights, na_ok)
 
     y  = y[na_ok]
     x  = x[na_ok]
@@ -348,20 +351,17 @@ def binspwc(y, x, w=None,data=None, estmethod="reg", dist=None, link=None,
 
     ### extract family obj using dist and link
     family = None
-    family_str = None
     if estmethod == "glm":
-        if link is None: 
-            family_str = f'sm.families.{dist}()'
-            link = 'default'
-        else: 
-            family_str = f'sm.families.{dist}(sm.families.links.{link}())'
-        
-        family = eval(family_str)
+        family = binsreg_family(dist, link)
+        if link is None: link = "default"
         linkinv = family.link.inverse
         linkinv_1 = family.link.inverse_deriv
         linkinv_2 = family.link.inverse_deriv2
 
     
+    if estmethodopt is not None:
+        optmize = {**estmethodopt, **optmize}
+
     # define the estimation method
     is_qreg = False
     if estmethod=="reg":
@@ -370,6 +370,7 @@ def binspwc(y, x, w=None,data=None, estmethod="reg", dist=None, link=None,
         vce_select = vce
     elif estmethod=="qreg":
         is_qreg = True
+        binsreg_qreg_options(vce, cluster, optmize)
         estmethod_name = "quantile regression"
         if vce is None: vce = "nid"
         if vce=="iid": vce_select = "const"
@@ -555,24 +556,14 @@ def binspwc(y, x, w=None,data=None, estmethod="reg", dist=None, link=None,
 
     #############################
     # Extract byvals in by ######
-    if by is not None:
-        byvals = np.unique(by)
-        ngroup = len(byvals)
-    else:
-        byvals = ["Full Sample"]
-        ngroup = 1
-
-    # extract the range for each group
-    xminmat = nanmat(ngroup) 
-    xmaxmat = nanmat(ngroup)
-    if by is None:
-        xminmat[0] = xmin
-        xmaxmat[0] = xmax
-    else:
-        for i in range(ngroup):
-            x_i = x[by == byvals[i]]
-            xminmat[i] = np.min(x_i)
-            xmaxmat[i] = np.max(x_i)
+    if by is None or len(np.unique(by)) < 2:
+        raise ValueError("At least two groups are required.")
+    byvals = np.unique(by)
+    ngroup = len(byvals)
+    xminmat = [np.min(x[by == value]) for value in byvals]
+    xmaxmat = [np.max(x[by == value]) for value in byvals]
+    if max(xminmat) >= min(xmaxmat):
+        raise ValueError("Groups need a common interval of x values.")
 
     knot = None
     knotlistON = False
@@ -684,7 +675,7 @@ def binspwc(y, x, w=None,data=None, estmethod="reg", dist=None, link=None,
     if (selectfullON or (selection=="U" and samebinsby)) and knot is None:
         knotlistON = True
         if es: knot = genKnot_es(xmin, xmax, nbins_all)
-        else: knot = genKnot_qs(x, nbins_all)
+        else: knot = genKnot_qs(x, nbins_all, weights)
 
     knot_all = None
     if knotlistON: knot_all = knot   # universal knot sequence
@@ -848,7 +839,7 @@ def binspwc(y, x, w=None,data=None, estmethod="reg", dist=None, link=None,
         ####################################
         if knot is None:
             if es: knot = genKnot_es(xmin, xmax, nbins)
-            else: knot = genKnot_qs(x_sub, nbins)
+            else: knot = genKnot_qs(x_sub, nbins, weights_sub)
 
         # knot for few mass points
         knot = np.append(knot[0],np.unique(knot[1:]))
@@ -887,7 +878,7 @@ def binspwc(y, x, w=None,data=None, estmethod="reg", dist=None, link=None,
             pred_sha_0  = linkinv_1(fit_0)
 
             if asyvar or deriv==0:
-                se_sha_i  = pred_sha_0 * se_sha_i
+                se_sha_i  = np.abs(pred_sha_0) * se_sha_i
                 if deriv == 0: fit_sha_i = linkinv(fit_sha_i)
                 if deriv == 1: fit_sha_i = pred_sha_0 * fit_sha_i
             else:
@@ -930,7 +921,7 @@ def binspwc(y, x, w=None,data=None, estmethod="reg", dist=None, link=None,
                     if not np.isfinite(lp):
                         stat = np.max(np.abs(tval))
                     else:
-                        stat = np.mean(tval**lp)**(1/lp)
+                        stat = np.mean(np.abs(tval)**lp)**(1/lp)
                 tstat[counter,0] = stat
                 tstat[counter,1] = i
                 tstat[counter,2] = j

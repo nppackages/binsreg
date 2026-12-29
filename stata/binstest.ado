@@ -1,4 +1,4 @@
-*! version 2.2 20-AUG-2026
+*! version 2.2.2 29-DEC-2026
 
 capture program drop binstest
 program define binstest, eclass
@@ -549,8 +549,8 @@ program define binstest, eclass
 	 if ("`wtype'"=="f") qui sum `x_var' `wt', meanonly
 	 else                qui sum `x_var', meanonly
 
-	 local xmin=r(min)
-	 local xmax=r(max)
+	 local xmin : display %24.17e r(min)
+	 local xmax : display %24.17e r(max)
 	 local N=r(N)        /* sample size, with wt */
 
 	 tempname xvec yvec wmat binedges
@@ -748,10 +748,7 @@ program define binstest, eclass
 	 qui gen `precision_type' `xcat'=. in 1
 
      if ("`binspos'"=="ES") {
-	    local stepsize=(`xmax'-`xmin')/`nbins'
-	    forvalues i=1/`=`nbins'+1' {
-		   mat `kmat'=(nullmat(`kmat') \ `=`xmin'+`stepsize'*(`i'-1)')
-		}
+	    mata: st_matrix("`kmat'", rangen(`xmin', `xmax', `nbins'+1))
 	 }
 	 else if ("`knotlist'"!="") {
 	    foreach el of local knotlist {
@@ -920,7 +917,7 @@ program define binstest, eclass
 		   if (`deriv'==0) {
 		      mata: `fit0'=(`uni_basis', J(rows(`uni_basis'),1,1)#`wvec0')*st_matrix("`tsha_b'")
 			  mata: `fit'=binsreg_linkinv(`fit0', "`glm_link'", `glm_power'); ///
-			        `se'=binsreg_linkinv1(`fit0', "`glm_link'", `glm_power'):* ///
+			        `se'=abs(binsreg_linkinv1(`fit0', "`glm_link'", `glm_power')):* ///
 				         binsreg_pred((`uni_basis', J(rows(`uni_basis'),1,1)#`wvec'),.,st_matrix("`tsha_V'"),"se")[,2]
 		   }
 		   if (`deriv'==1) {
@@ -935,7 +932,7 @@ program define binstest, eclass
 				       `se'=sqrt(rowsum((`Xm'*st_matrix("`tsha_V'")):*`Xm'))
 			  }
 			  else {
-				 mata: `se'=binsreg_linkinv1(`fit0', "`glm_link'", `glm_power'):*(binsreg_pred(`Xm',.,st_matrix("`tsha_V'"),"se")[,2])
+				 mata: `se'=abs(binsreg_linkinv1(`fit0', "`glm_link'", `glm_power')):*(binsreg_pred(`Xm',.,st_matrix("`tsha_V'"),"se")[,2])
 			  }
 			  mata: `fit'=binsreg_linkinv1(`fit0', "`glm_link'", `glm_power'):*`fit'
 		   }
@@ -1094,7 +1091,7 @@ program define binstest, eclass
 		      if (`deriv'==0) {
 		         mata: `fit0'=(`uni_basis', J(rows(`uni_basis'),1,1)#`wvec0')*st_matrix("`tmod_b'")
 			     mata: `fit'=binsreg_linkinv(`fit0', "`glm_link'", `glm_power'); ///
-			           `se'=binsreg_linkinv1(`fit0', "`glm_link'", `glm_power'):* ///
+			           `se'=abs(binsreg_linkinv1(`fit0', "`glm_link'", `glm_power')):* ///
 				            binsreg_pred((`uni_basis', J(rows(`uni_basis'),1,1)#`wvec'),.,st_matrix("`tmod_V'"),"se")[,2]
 		      }
 		      if (`deriv'==1) {
@@ -1109,7 +1106,7 @@ program define binstest, eclass
 				          `se'=sqrt(rowsum((`Xm'*st_matrix("`tmod_V'")):*`Xm'))
 			     }
 			     else {
-				    mata: `se'=binsreg_linkinv1(`fit0', "`glm_link'", `glm_power'):*(binsreg_pred(`Xm',.,st_matrix("`tmod_V'"),"se")[,2])
+				    mata: `se'=abs(binsreg_linkinv1(`fit0', "`glm_link'", `glm_power')):*(binsreg_pred(`Xm',.,st_matrix("`tmod_V'"),"se")[,2])
 			     }
 			     mata: `fit'=binsreg_linkinv1(`fit0', "`glm_link'", `glm_power'):*`fit'
 		      }
@@ -1269,7 +1266,7 @@ program define binstest, eclass
 		      if (`deriv'==0) {
 		         mata: `fit0'=(`uni_basis', J(rows(`uni_basis'),1,1)#`wvec0')*st_matrix("`tmod_b'")
 			     mata: `fit'=binsreg_linkinv(`fit0', "`glm_link'", `glm_power'); ///
-			           `se'=binsreg_linkinv1(`fit0', "`glm_link'", `glm_power'):* ///
+			           `se'=abs(binsreg_linkinv1(`fit0', "`glm_link'", `glm_power')):* ///
 				            binsreg_pred((`uni_basis', J(rows(`uni_basis'),1,1)#`wvec'),.,st_matrix("`tmod_V'"),"se")[,2]
 		      }
 		      if (`deriv'==1) {
@@ -1284,7 +1281,7 @@ program define binstest, eclass
 				          `se'=sqrt(rowsum((`Xm'*st_matrix("`tmod_V'")):*`Xm'))
 			     }
 			     else {
-				    mata: `se'=binsreg_linkinv1(`fit0', "`glm_link'", `glm_power'):*(binsreg_pred(`Xm',.,st_matrix("`tmod_V'"),"se")[,2])
+				    mata: `se'=abs(binsreg_linkinv1(`fit0', "`glm_link'", `glm_power')):*(binsreg_pred(`Xm',.,st_matrix("`tmod_V'"),"se")[,2])
 			     }
 			     mata: `fit'=binsreg_linkinv1(`fit0', "`glm_link'", `glm_power'):*`fit'
 		      }

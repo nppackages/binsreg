@@ -195,8 +195,10 @@ See \href{https://nppackages.github.io/references/Cattaneo-Crump-Farrell-Feng_20
                        In other words, forces the function to proceed as if the mass point and degrees of freedom checks were failed.
 }}
 
-\item{weights}{an optional vector of weights to be used in the fitting process. Should be \code{NULL} or
-a numeric vector. For more details, see \code{\link{lm}}.}
+\item{weights}{optional nonnegative relative weights, one per observation.
+Observations with zero or missing weights are excluded before selection and fitting.
+Quantile-spaced bins and sample means and medians use these weights.
+Sample counts refer to the retained observations.}
 
 \item{subset}{Optional rule specifying a subset of observations to be used.}
 

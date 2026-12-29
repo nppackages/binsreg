@@ -84,6 +84,8 @@ def test_binsqreg_numeric_at_matches_centered_controls():
     y, _, x, w, _ = _sample(n=240)
     at = np.array([0.25, -0.4])
     common = {
+        # Resolve the two parameterizations more tightly than the prediction check.
+        "p_tol": 1e-8,
         "nbins": 6,
         "dots": (1, 1),
         "line": (1, 1),

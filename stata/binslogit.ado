@@ -1,4 +1,4 @@
-*! version 2.2 20-AUG-2026
+*! version 2.2.2 29-DEC-2026
 
 capture program drop binslogit
 program define binslogit, eclass
@@ -523,8 +523,8 @@ program define binslogit, eclass
 	 if ("`wtype'"=="f") qui sum `x_var' `wt', meanonly
 	 else 	             qui sum `x_var', meanonly
 
-	 local xmin=r(min)
-	 local xmax=r(max)
+	 local xmin : display %24.17e r(min)
+	 local xmax : display %24.17e r(max)
 	 local Ntotal=r(N)  /* total sample size, with wt */
 	 * define the support of plot
 	 if ("`plotxrange'"!="") {
@@ -777,10 +777,7 @@ program define binslogit, eclass
          local knotlistON "T"
 		 local nbins_full=`nbins'
 		 if ("`binspos'"=="ES") {
-	        local stepsize=(`xmax'-`xmin')/`nbins'
-	        forvalues i=1/`=`nbins'+1' {
-		       mat `fullkmat'=(nullmat(`fullkmat') \ `=`xmin'+`stepsize'*(`i'-1)')
-		    }
+	        mata: st_matrix("`fullkmat'", rangen(`xmin', `xmax', `nbins'+1))
 	     }
 	     else if ("`binspos'"=="QS") {
 			 if (`nbins'==1)  mat `fullkmat'=(`xmin' \ `xmax')
@@ -902,8 +899,8 @@ program define binslogit, eclass
 		if ("`wtype'"=="f") sum `x_var' `conds' `wt', meanonly
 		else                sum `x_var' `conds', meanonly
 
-		local xmin=r(min)
-	    local xmax=r(max)
+		local xmin : display %24.17e r(min)
+	    local xmax : display %24.17e r(max)
 	    local N=r(N)
 		mat `Nlist'=(nullmat(`Nlist') \ `N')
 
@@ -1130,10 +1127,7 @@ program define binslogit, eclass
 		else {
 		   if ("`fewmasspoints'"==""&("`fewobs'"!="T"|"`eN'"!="`Ndist'")) {
              if ("`pos'"=="ES") {
-	            local stepsize=(`xmax'-`xmin')/`nbins'
-	            forvalues i=1/`=`nbins'+1' {
-		           mat `kmat'=(nullmat(`kmat') \ `=`xmin'+`stepsize'*(`i'-1)')
-		        }
+	            mata: st_matrix("`kmat'", rangen(`xmin', `xmax', `nbins'+1))
 		     }
 	         else {
 		        if (`nbins'==1)  mat `kmat'=(`xmin' \ `xmax')

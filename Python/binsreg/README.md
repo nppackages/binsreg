@@ -9,11 +9,21 @@ The `binsreg` package provides tools for statistical analysis using the binscatt
 - `binspwc`: implements hypothesis testing procedures for pairwise group comparison of binscatter estimators.
 - `binsregselect`: implements data-driven number of bins selectors for binscatter implementation using either quantile-spaced or evenly-spaced binning/partitioning.
 
-All the commands allow for covariate adjustment, smoothness restrictions, and clustering, among other features. See Cattaneo, Crump, Farrell and Feng (2024, 2025, 2026) for references.
+All commands allow for covariate adjustment and smoothness restrictions. Least squares and generalized linear models support cluster-robust inference. See Cattaneo, Crump, Farrell and Feng (2024, 2025, 2026) for references.
 
 Website: [https://nppackages.github.io/](https://nppackages.github.io/).
 
 Source code: [https://github.com/nppackages/binsreg](https://github.com/nppackages/binsreg).
+
+## Weights and inference
+
+Supply one nonnegative relative weight per observation. The commands omit rows with zero or missing weights before choosing the bins and fitting the model. Weights also enter the quantile knots, within-bin locations and control means and medians. At an exact cumulative-weight boundary, the quantile averages the two adjacent scores.
+
+Quantile regression uses cluster IDs for bin selection only. If you specify clusters, the command warns that the quantile intervals and tests do not account for within-cluster dependence. When the iterative quantile fit fails to converge, the command warns and retries with SciPy HiGHS. For extreme quantiles, the bandwidth is halved until both probability limits lie inside (0, 1).
+
+## Compatibility
+
+Saved plot data from `binsglm` and `binsqreg` now number bins from 1, matching `binsreg` and the bin tables. Remove any adjustment that previously added 1 to those IDs. Earlier weighted analyses and analyses with observations exactly at quantile boundaries can give different results under the corrected rules.
 
 ## Authors
 

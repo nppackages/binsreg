@@ -10,10 +10,63 @@ genKnot.es <- function(x.min, x.max, J) {
   return(knot)
 }
 
-# Quantile knot list (including xmin and xmax as boundaries)
-genKnot.qs <- function(x, J) {
-  knot <- quantile(x, seq(0, 1, 1/J), names = F, type=2)
-  return(knot)
+# A do.call argument can be a whole vector, not a column name.
+binsreg.arg.name <- function(expr) {
+  if (is.null(expr)) return("NULL")
+  if (is.symbol(expr)) return(as.character(expr))
+  deparse(expr, width.cutoff=500L, nlines=1L)[1L]
+}
+
+binsreg.weights <- function(weights, n) {
+  if (!is.numeric(weights) || length(weights) != n || NCOL(weights) != 1L)
+    stop("weights must supply one numeric value per observation.")
+  as.vector(weights)
+}
+
+binsreg.weight.mask <- function(weights, mask) {
+  if (any(is.infinite(weights)) || any(weights < 0, na.rm=TRUE))
+    stop("weights must be finite and nonnegative.")
+  keep <- mask & !is.na(weights) & weights > 0
+  if (!any(keep)) stop("No complete observations with positive weights.")
+  keep
+}
+
+# Match Stata _pctile, averaging adjacent values at cumulative-weight ties.
+binsreg.weighted.quantile <- function(x, probs, weights) {
+  idx <- order(x)
+  x <- x[idx]
+  cum <- cumsum(weights[idx] / max(weights))
+  total <- cum[length(cum)]
+  tol <- 16 * .Machine$double.eps * total
+  lo <- findInterval(probs * total - tol, cum, left.open=TRUE) + 1L
+  hi <- pmin(findInterval(probs * total + tol, cum) + 1L, length(x))
+  out <- (x[lo] + x[hi]) / 2
+  out[probs == 0] <- x[1L]
+  out[probs == 1] <- x[length(x)]
+  out
+}
+
+genKnot.qs <- function(x, J, weights=NULL) {
+  if (is.null(weights)) {
+    # Type 2 quantiles. Multiply before dividing to preserve exact rank ties.
+    x <- sort(x)
+    n <- length(x)
+    pos <- (0:J) * as.double(n) / J
+    lo <- pmax(1, ceiling(pos))
+    hi <- pmin(n, floor(pos) + 1)
+    return(0.5 * x[lo] + 0.5 * x[hi])
+  }
+  binsreg.weighted.quantile(x, (0:J) / J, weights)
+}
+
+binsreg.medians <- function(x, w) {
+  if (is.null(w)) return(colWeightedMedians(x, w=NULL))
+  vapply(seq_len(ncol(x)), function(j) binsreg.weighted.quantile(x[,j], 0.5, w), numeric(1))
+}
+
+binsreg.bin.means <- function(x, xcat, weights) {
+  if (is.null(weights)) return(as.vector(tapply(x, xcat, FUN=mean)))
+  as.vector(tapply(x * weights, xcat, sum) / tapply(weights, xcat, sum))
 }
 
 binsreg.bin.index <- function(x, knot, nbins) {
@@ -31,16 +84,6 @@ binsreg.few.bins <- function(x, knot, nbins) {
   # A single bin needs only a column of ones. A one-level factor has no contrasts.
   category <- if (nbins == 1L) rep.int(1, length(x)) else factor(bin)
   list(dots=dots, category=category)
-}
-
-binsreg.stata.irecode <- function(x, knot) {
-  if (length(knot) <= 2L) return(rep.int(1L, length(x)))
-
-  # Stata's binsreg_irecode passes cutpoints to irecode() through local macro
-  # expansion.  On normalized selector knots this matches %18.0g: 16 decimals.
-  cuts <- as.numeric(sprintf("%.16f", knot[-c(1L, length(knot))]))
-  pos <- findInterval(x, cuts, left.open=TRUE) + 1L
-  pmax.int(1L, pmin.int(length(knot)-1L, pos))
 }
 
 binsreg.which.min <- function(x) {
@@ -437,7 +480,7 @@ binsreg.vcov.fast.lm <- function(model, type, cluster) {
   cluster <- as.data.frame(cluster)
   if (ncol(cluster) != 1L || nrow(cluster) != length(resid) || anyNA(cluster)) return(NULL)
   cluster <- cluster[[1L]]
-  G <- if (is.factor(cluster)) length(levels(cluster)) else length(unique(cluster))
+  G <- length(unique(cluster))
   if (G <= 1L) return(NULL)
 
   estfun <- X.vcov * (weights * resid)
@@ -484,7 +527,7 @@ binsreg.vcov.fast.glm <- function(model, type, cluster) {
   cluster <- as.data.frame(cluster)
   if (ncol(cluster) != 1L || nrow(cluster) != n || anyNA(cluster)) return(NULL)
   cluster <- cluster[[1L]]
-  G <- if (is.factor(cluster)) length(levels(cluster)) else length(unique(cluster))
+  G <- length(unique(cluster))
   if (G <= 1L) return(NULL)
 
   score <- rowsum(estfun, group=cluster, reorder=FALSE)
@@ -492,7 +535,15 @@ binsreg.vcov.fast.glm <- function(model, type, cluster) {
   return(XtWX.inv %*% crossprod(score) %*% XtWX.inv * scale)
 }
 
+binsreg.qreg.cluster <- function(vce, cluster) {
+  if (!is.null(cluster) && vce != "boot") {
+    warning("Quantile regression uses cluster IDs for bin selection only. ",
+            "Use vce='boot' for clustered quantile inference.", call.=FALSE)
+  }
+}
+
 binsreg.vcov <- function(model, type, cluster, is.qreg=FALSE, ...) {
+  if (is.factor(cluster)) cluster <- droplevels(cluster)
   if (is.qreg) {
     model <- binsreg.rq.complete(model)
     V <- summary.rq(model, se=type, covariance = TRUE, cluster=cluster, ...)$cov
@@ -612,7 +663,7 @@ binsreg.fit.lm.design <- function(y, B, w=NULL, weights=NULL, vcov.type=NULL, cl
         return(binsreg.fit.lm(y, binsreg.cbind(B, w), weights=weights, vcov.type=vcov.type, cluster=cluster))
       }
       cluster.vec <- cluster.data[[1L]]
-      G <- if (is.factor(cluster.vec)) length(levels(cluster.vec)) else length(unique(cluster.vec))
+      G <- length(unique(cluster.vec))
       if (G <= 1L) {
         return(binsreg.fit.lm(y, binsreg.cbind(B, w), weights=weights, vcov.type=vcov.type, cluster=cluster))
       }
@@ -1300,23 +1351,23 @@ binsregselect.dpi <- function(y, x, w, p, s, deriv, es=F, vce, cluster=NULL, nbi
       if (es) {
         knot <- genKnot.es(0, 1, J.rot)
       } else {
-        knot <- genKnot.qs(x, J.rot)
+        knot <- genKnot.qs(x, J.rot, weights)
       }
       assign(knot.key, knot, envir=selector.cache)
     }
     if (exists(bin.key, envir=selector.cache, inherits=FALSE)) {
       bin.pos <- get(bin.key, envir=selector.cache, inherits=FALSE)
     } else {
-      bin.pos <- binsreg.stata.irecode(x, knot)
+      bin.pos <- findInterval(x, knot, left.open=TRUE, all.inside=TRUE)
       assign(bin.key, bin.pos, envir=selector.cache)
     }
   } else {
     if (es) {
       knot <- genKnot.es(0, 1, J.rot)
     } else {
-      knot <- genKnot.qs(x, J.rot)
+      knot <- genKnot.qs(x, J.rot, weights)
     }
-    bin.pos <- binsreg.stata.irecode(x, knot)
+    bin.pos <- findInterval(x, knot, left.open=TRUE, all.inside=TRUE)
   }
 
   get.basis <- function(pp, ss, dd) {
@@ -1372,7 +1423,7 @@ binsreg.summ <- function(x, w=NULL, std=F) {
     if (std) sig <- sd(x)
   } else {
     mu <- weighted.mean(x, w=w)
-    if (std) sig <- sqrt(sum(w*(x-mu)^2)/(sum(w)-1))
+    if (std) sig <- sqrt(weighted.mean((x-mu)^2, w) * length(x)/(length(x)-1))
   }
   return(list(mu=mu, sig=sig))
 }

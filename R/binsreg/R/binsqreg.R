@@ -122,7 +122,9 @@
 #'           \item \code{"ker"} which uses a kernel estimate of the sandwich as proposed by Powell (1991).
 #'           \item \code{"boot"} which implements one of several possible bootstrapping alternatives for estimating standard errors including a variate of the wild bootstrap for clustered response. See \code{\link[quantreg]{boot.rq}} for further details.
 #'           }
-#'@param  cluster cluster ID. Used for compute cluster-robust standard errors.
+#'@param  cluster cluster ID for cluster-robust inference. For quantile regression,
+#'             use \code{vce="boot"} to obtain clustered inference. Other quantile
+#'             methods use cluster IDs for selection only and issue a warning.
 #'@param  asyvar  if true, the standard error of the nonparametric component is computed and the uncertainty related to control
 #'                variables is omitted. Default is \code{asyvar=FALSE}, that is, the uncertainty related to control variables is taken into account.
 #'@param  level nominal confidence level for confidence interval and confidence band estimation. Default is \code{level=95}.
@@ -140,8 +142,10 @@
 #'                   \item \code{"veryfew"} forces the function to proceed as if \code{x} has only a few number of mass points (i.e., distinct values).
 #'                                          In other words, forces the function to proceed as if the mass point and degrees of freedom checks were failed.
 #'                   }
-#'@param  weights an optional vector of weights to be used in the fitting process. Should be \code{NULL} or
-#'                a numeric vector. For more details, see \code{\link{lm}}.
+#'@param  weights optional nonnegative relative weights, one per observation.
+#'             Observations with zero or missing weights are excluded before selection and fitting.
+#'             Quantile-spaced bins and sample means and medians use these weights.
+#'             Sample counts refer to the retained observations.
 #'@param  subset  optional rule specifying a subset of observations to be used.
 #'@param  plotxrange a vector. \code{plotxrange=c(min, max)} specifies a range of the x-axis for plotting. Observations outside the range are dropped in the plot.
 #'@param  plotyrange a vector. \code{plotyrange=c(min, max)} specifies a range of the y-axis for plotting. Observations outside the range are dropped in the plot.
@@ -234,12 +238,12 @@ binsqreg <- function(y, x, w=NULL, data=NULL, at=NULL, quantile=0.5, deriv=0,
   ####################
 
   # variable name
-  xname <- deparse(substitute(x), width.cutoff = 500L)
-  yname <- deparse(substitute(y), width.cutoff = 500L)
-  byname <- deparse(substitute(by), width.cutoff = 500L)
-  weightsname <- deparse(substitute(weights), width.cutoff = 500L)
-  subsetname  <- deparse(substitute(subset), width.cutoff = 500L)
-  clustername <- deparse(substitute(cluster), width.cutoff = 500L)
+  xname <- binsreg.arg.name(substitute(x))
+  yname <- binsreg.arg.name(substitute(y))
+  byname <- binsreg.arg.name(substitute(by))
+  weightsname <- binsreg.arg.name(substitute(weights))
+  subsetname  <- binsreg.arg.name(substitute(subset))
+  clustername <- binsreg.arg.name(substitute(cluster))
 
   # extract y, x, w, weights, subset, if needed (w as a matrix, others as vectors)
   # generate design matrix for covariates W
@@ -248,7 +252,7 @@ binsqreg <- function(y, x, w=NULL, data=NULL, at=NULL, quantile=0.5, deriv=0,
     if (is.data.frame(y)) y <- y[,1]
     if (is.data.frame(x)) x <- x[,1]
     if (!is.null(w)) {
-      if (is.vector(w)) {
+      if (is.atomic(w) && is.null(dim(w))) {
         w <- as.matrix(w)
         if (is.character(w)) {
           w <- model.matrix(~w)[,-1,drop=F]
@@ -263,21 +267,21 @@ binsqreg <- function(y, x, w=NULL, data=NULL, at=NULL, quantile=0.5, deriv=0,
       }
     }
   } else {
-    if (xname %in% names(data)) x <- data[,xname]
-    if (yname %in% names(data)) y <- data[,yname]
+    if (xname %in% names(data)) x <- data[[xname]]
+    if (yname %in% names(data)) y <- data[[yname]]
     if (byname != "NULL") if (byname %in% names(data)) {
-      by <- data[,byname]
+      by <- data[[byname]]
     }
     if (weightsname != "NULL") if (weightsname %in% names(data)) {
-      weights <- data[,weightsname]
+      weights <- data[[weightsname]]
     }
     if (subsetname != "NULL") if (subsetname %in% names(data))  {
-      subset  <- data[,subsetname]
+      subset  <- data[[subsetname]]
     }
     if (clustername != "NULL") if (clustername %in% names(data)) {
-      cluster <- data[,clustername]
+      cluster <- data[[clustername]]
     }
-    if (deparse(substitute(w), width.cutoff = 500L)[1]!="NULL") {
+    if (!is.null(substitute(w))) {
       if (is.formula(w)) {
         if (is.data.frame(at)) {
           if (ncol(data)!=ncol(at)) {
@@ -294,7 +298,8 @@ binsqreg <- function(y, x, w=NULL, data=NULL, at=NULL, quantile=0.5, deriv=0,
           w <- w[-nrow(w),, drop=F]
         }
       } else {
-        if (deparse(substitute(w), width.cutoff = 500L) %in% names(data)) w <- data[,deparse(substitute(w), width.cutoff = 500L)]
+        wname <- binsreg.arg.name(substitute(w))
+        if (wname %in% names(data)) w <- data[[wname]]
         w <- as.matrix(w)
         if (is.character(w)) {
           w <- model.matrix(~w)[,-1,drop=F]
@@ -308,6 +313,7 @@ binsqreg <- function(y, x, w=NULL, data=NULL, at=NULL, quantile=0.5, deriv=0,
   else             nwvar <- 0
 
   # extract subset
+  if (!is.null(weights)) weights <- binsreg.weights(weights, length(x))
   if (!is.null(subset)) {
     y <- y[subset]
     x <- x[subset]
@@ -320,8 +326,8 @@ binsqreg <- function(y, x, w=NULL, data=NULL, at=NULL, quantile=0.5, deriv=0,
   na.ok <- complete.cases(x) & complete.cases(y)
   if (!is.null(w))  na.ok <- na.ok & complete.cases(w)
   if (!is.null(by)) na.ok <- na.ok & complete.cases(by)
-  if (!is.null(weights)) na.ok <- na.ok & complete.cases(weights)
   if (!is.null(cluster)) na.ok <- na.ok & complete.cases(cluster)
+  if (!is.null(weights)) na.ok <- binsreg.weight.mask(weights, na.ok)
 
   y  <- y[na.ok]
   x  <- x[na.ok]
@@ -339,6 +345,7 @@ binsqreg <- function(y, x, w=NULL, data=NULL, at=NULL, quantile=0.5, deriv=0,
   # evaluation point of w
   if (is.null(at))  at <- "mean"
 
+  binsreg.qreg.cluster(vce, cluster)
   if (vce=="iid") vce.select <- "const"
   else            vce.select <- "HC1"
 
@@ -850,7 +857,7 @@ binsqreg <- function(y, x, w=NULL, data=NULL, at=NULL, quantile=0.5, deriv=0,
     if (es) {
       knot <- genKnot.es(xmin, xmax, nbins)
     } else {
-      knot <- genKnot.qs(x, nbins)
+      knot <- genKnot.qs(x, nbins, weights)
     }
   }
 
@@ -1073,11 +1080,11 @@ binsqreg <- function(y, x, w=NULL, data=NULL, at=NULL, quantile=0.5, deriv=0,
     if (is.null(knot)) {
       if (!fewmass) {
           if (es) knot <- genKnot.es(xmin, xmax, nbins)
-          else    knot <- genKnot.qs(x.sub, nbins)
+          else    knot <- genKnot.qs(x.sub, nbins, weights.sub)
       }
     } else {
       if (fewobs) if (!is.na(Ndist)) if (eN!=Ndist) {
-         knot <- genKnot.qs(x.sub, nbins)
+         knot <- genKnot.qs(x.sub, nbins, weights.sub)
       }
     }
 
@@ -1141,7 +1148,7 @@ binsqreg <- function(y, x, w=NULL, data=NULL, at=NULL, quantile=0.5, deriv=0,
           eval.w <- colWeightedMeans(x=w.sub, w=weights.sub)
           if (!is.null(w.factor)) eval.w[w.factor] <- 0
         } else if (at=="median") {
-          eval.w <- colWeightedMedians(x=w.sub, w=weights.sub)
+          eval.w <- binsreg.medians(x=w.sub, w=weights.sub)
           if (!is.null(w.factor)) eval.w[w.factor] <- 0
         } else if  (at=="zero") {
           eval.w <- rep(0, nwvar)
@@ -1220,7 +1227,7 @@ binsqreg <- function(y, x, w=NULL, data=NULL, at=NULL, quantile=0.5, deriv=0,
       dots.x <- dots.bin <- dots.isknot <- dots.mid <- c()
       if (dotsmean!=0) {
         xcat   <- findInterval(x.sub, knot, rightmost.closed = T, left.open = T)
-        xmean  <- as.vector(tapply(x.sub, xcat, FUN=mean))
+        xmean  <- binsreg.bin.means(x.sub, xcat, weights.sub)
         dots.x <- c(dots.x, xmean)
         dots.bin <- c(dots.bin, 1:nbins)
         dots.isknot <- c(dots.isknot, rep(0, nbins))
@@ -1349,7 +1356,7 @@ binsqreg <- function(y, x, w=NULL, data=NULL, at=NULL, quantile=0.5, deriv=0,
           ci.x <- c(ci.x, xmean)
         } else {
           xcat   <- findInterval(x.sub, knot, rightmost.closed = T, left.open = T)
-          ci.x <- c(ci.x, as.vector(tapply(x.sub, xcat, FUN=mean)))
+          ci.x <- c(ci.x, binsreg.bin.means(x.sub, xcat, weights.sub))
         }
         ci.bin <- c(ci.bin, 1:nbins)
         ci.isknot <- c(ci.isknot, rep(0, nbins))

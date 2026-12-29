@@ -169,7 +169,9 @@ Setting at least \code{simsgrid=50} is recommended to obtain the final results.}
 \item \code{"boot"} which implements one of several possible bootstrapping alternatives for estimating standard errors including a variate of the wild bootstrap for clustered response. See \code{\link[quantreg]{boot.rq}} for further details.
 }}
 
-\item{cluster}{cluster ID. Used for compute cluster-robust standard errors.}
+\item{cluster}{cluster ID for cluster-robust inference. For quantile regression,
+use \code{vce="boot"} to obtain clustered inference. Other quantile
+methods use cluster IDs for selection only and issue a warning.}
 
 \item{asyvar}{if true, the standard error of the nonparametric component is computed and the uncertainty related to control
 variables is omitted. Default is \code{asyvar=FALSE}, that is, the uncertainty related to control variables is taken into account.}
@@ -193,8 +195,10 @@ See \href{https://nppackages.github.io/references/Cattaneo-Crump-Farrell-Feng_20
                        In other words, forces the function to proceed as if the mass point and degrees of freedom checks were failed.
 }}
 
-\item{weights}{an optional vector of weights to be used in the fitting process. Should be \code{NULL} or
-a numeric vector. For more details, see \code{\link{lm}}.}
+\item{weights}{optional nonnegative relative weights, one per observation.
+Observations with zero or missing weights are excluded before selection and fitting.
+Quantile-spaced bins and sample means and medians use these weights.
+Sample counts refer to the retained observations.}
 
 \item{subset}{optional rule specifying a subset of observations to be used.}
 

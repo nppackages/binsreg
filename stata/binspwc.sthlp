@@ -1,5 +1,5 @@
 {smcl}
-{* *! version 2.2 20-AUG-2026}{...}
+{* *! version 2.2.2 29-DEC-2026}{...}
 {viewerjumpto "Syntax" "binspwc##syntax"}{...}
 {viewerjumpto "Description" "binspwc##description"}{...}
 {viewerjumpto "Options" "binspwc##options"}{...}
@@ -139,7 +139,9 @@ for the one-sided test of the form H0: {it:mu_1(x)<=mu_2(x)} and {opt testtype(r
 {p 4 8} {opt lp(metric)} specifies an Lp metric used to test for the difference between two groups. 
 The default is {cmd:lp(inf)}, which corresponds to the sup-norm. 
 Other options are {cmd:lp(q)} for a positive number {cmd:q} no less than 1.
-Note that {cmd:lp(inf)} ("sup norm") has to be used for one-sided tests.
+Two-sided tests with finite {cmd:q} use absolute standardized differences before raising them to power {cmd:q}.
+The groups must have overlapping support.
+One-sided tests require {cmd:lp(inf)} ("sup norm").
 {p_end}
  
 {dlgtab:Binning/Degree/Smoothness Selection}
@@ -246,6 +248,7 @@ In other words, forces the command to proceed as if the mass point and degrees o
 the commands {help regress##options:regress},
 {help logit##options:logit}, {help probit##options:probit}, {help glm##options:glm}, {help qreg##qreg_options:qreg} or {cmd:reghdfe}.
 The default is {cmd:vce(robust)}.
+For quantile regression, specifying {cmd:vce(cluster} {it:clustvar}{cmd:)} issues a warning. Stata uses {cmd:vce(robust)} for inference.
 {p_end}
 
 {p 4 8} {opt asyvar(on/off)} specifies the method used to compute standard errors.

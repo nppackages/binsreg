@@ -1,5 +1,5 @@
 {smcl}
-{* *! version 2.2 20-AUG-2026}{...}
+{* *! version 2.2.2 29-DEC-2026}{...}
 {viewerjumpto "Syntax" "binsqreg##syntax"}{...}
 {viewerjumpto "Description" "binsqreg##description"}{...}
 {viewerjumpto "Options" "binsqreg##options"}{...}
@@ -320,6 +320,7 @@ for variance estimation used by the command {help qreg##qreg_options:qreg}. Boot
 can be also be obtained by setting {cmd:vce(boot, reps(#))} where {cmd:reps(#)} specifies
 the number of bootstrap replications. Weights are not allowed when bootstrapping VCE is specified.
 The default is {cmd:vce(robust)}.
+For quantile regression, specifying {cmd:vce(cluster} {it:clustvar}{cmd:)} issues a warning. Stata uses {cmd:vce(robust)} for inference.
 {p_end}
 
 {p 4 8} {opt asyvar(on/off)} specifies the method used to compute standard errors.
