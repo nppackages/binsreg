@@ -785,8 +785,8 @@ def binspwc(y, x, w=None,data=None, estmethod="reg", dist=None, link=None,
                 binselect = binsregselect(y_sub, x_sub, w_sub, deriv=deriv,
                                         bins=(binsp,binss), binspos=binspos, nbins=True,
                                         binsmethod=binsmethod, nbinsrot=nbinsrot,
-                                        vce=vce_select, cluster=cluster, randcut=randcut1k,
-                                        dfcheck=dfcheck, masspoints=masspoints, weights=weights,
+                                        vce=vce_select, cluster=cluster_sub, randcut=randcut1k,
+                                        dfcheck=dfcheck, masspoints=masspoints, weights=weights_sub,
                                         numdist=Ndist_sel, numclust=Nclust_sel)
                 if np.isnan(binselect.nbinsrot_regul):
                     raise Exception("Bin selection fails.")
